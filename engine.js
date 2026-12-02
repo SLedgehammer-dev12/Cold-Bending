@@ -1025,7 +1025,7 @@
   /* ==========================================================================
      2D Vector CAD Drawing Exporter (AutoCAD DXF R12/2000 ASCII)
      ========================================================================== */
-  function generateDXFContent(calc, st, appVersion = '2.6.3') {
+  function generateDXFContent(calc, st, appVersion = '2.6.4') {
     const state = st;
     const lines = [];
     const add = (code, val) => { lines.push(String(code), String(val)); };
@@ -1391,7 +1391,7 @@
     // 10. CSV Formül Koruması & AutoCAD DXF Üretimi
     const escFormula = csvCell('=SUM(A1)');
     const escSemi = csvCell('Hat;1');
-    const dxf = generateDXFContent(cRef, baseState(), '2.6.3');
+    const dxf = generateDXFContent(cRef, baseState(), '2.6.4');
     check(10, 'Çıktı', 'CSV Formül Koruması & DXF R12 Üretimi', "'=SUM(A1), \"Hat;1\", EOF", `${escFormula}, ${escSemi}, ${dxf.includes('EOF') ? 'EOF' : 'YOK'}`, escFormula === "'=SUM(A1)" && escSemi === '"Hat;1"' && dxf.includes('CENTERLINE') && dxf.includes('EOF'));
 
     const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();

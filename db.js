@@ -263,7 +263,7 @@
     });
   }
 
-  function exportDatabasePayload(records, appVersion = '2.6.3') {
+  function exportDatabasePayload(records, appVersion = '2.6.4') {
     return {
       application: 'ColdBend Pro Database',
       schemaVersion: SCHEMA_VERSION,

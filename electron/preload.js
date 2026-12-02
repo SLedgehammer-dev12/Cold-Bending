@@ -1,12 +1,12 @@
 /**
- * ColdBend Pro v2.6.3 — Preload (güvenli köprü)
+ * ColdBend Pro v2.6.4 — Preload (güvenli köprü)
  * contextIsolation açık; DOM/hesap motoruna müdahale yok.
- * Sadece sürüm bilgisini salt-okunur olarak sunar.
+ * Sadece sürüm ve güvenli yazdırma köprüsü sunar.
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('coldBendDesktop', {
-  version: '2.6.3',
+  version: '2.6.4',
   platform: process.platform,
   isDesktop: true,
   onTriggerPrint: (cb) => {

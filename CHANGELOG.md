@@ -2,6 +2,28 @@
 
 Tüm önemli değişiklikler bu dosyada izlenir. Sürüm biçimi `MAJOR.MINOR.PATCH`.
 
+## [2.6.4] — 2026-12-02
+
+Mühendislik Doğruluk, Otomatik Test, Yerel Veritabanı, 3D Sağlamlık/CAD ve Yarıçap Öneri Sürümü.
+
+### Eklenen
+- **Büküm Yarıçapı Bilgilendirme & Öneri Sistemi (`recommendBendRadius`, `#radiusAdvisorBox`):** Standart ($k_{\text{std}}$), cidar incelmesi/API 5L toleransı ($k_{\text{wall}}$), ovalleşme ($k_{\text{oval}}$) ve tek boru yay kapasitesi ($k_{\max}$) üzerinden güvenli yarıçap aralığını canlı hesaplar ve tek tıkla en uygun çarpanı uygular.
+- **Gerçek `CUSTOM_SPEC` Kullanıcı Tanımlı Kriterler (`#groupCustomSpec`):** Özel şartname seçildiğinde Min. R Çarpanı, Maks. Ovalite (%), Maks. Ripple (%D) ve API 5L Üretim Toleransı anahtarı açılır ve JSON'da saklanır.
+- **Modüler Saf Hesap Motoru (`engine.js`) & Otomatik Test Süiti (`tests/engine.test.js`):** DOM bağımlılığından arındırılmış çift-modlu hesap motoru ve sıfır bağımlılıklı 24 birim/regresyon testi (`npm test`).
+- **Arayüz İçi Otomatik Doğrulama Paneli (`#btnOpenSelfTest`, `#selfTestModal`):** 10 ASME / API 5L / BOTAŞ / EN 1594 doğrulama vakasını canlı koşturma ve JSON sertifika indirme.
+- **Yerel Proje & Büküm Kayıt Defteri (`db.js`, `#bendLogModal`):** IndexedDB tabanlı çoklu boru kaydı, KP / Boru No / Heat No arama, KABUL/RET filtresi, toplu Excel CSV ve JSON veritabanı yedekleme/geri yükleme.
+- **3D Binary STL CAD İhracatı & Antetli 3D PNG (`#btn3dExportSTL`, `export3DSnapshot`):** 1:1 mm binary `.stl` CAD dışa aktarımı ve proje/KP/hüküm antetli PNG kaydı.
+- **Dar Paso İlerlemesi Uyarısı (`isPullPitchTight`):** Kalıp ilerlemesi `< 150 mm` altına düştüğünde paso tablosunda ve A4 kartta `⚠ Dar paso (< 150 mm)` uyarısı.
+
+### Değiştirilen / Düzeltilen
+- **Plastik Büküm Geri Yaylanma & Yay Boyu Senkronu:** Elastik geri yaylanma ince cidarlı boru plastik büküm mekaniğine ($\frac{\Delta\theta}{\theta} = \frac{8}{\pi}\frac{\text{SMYS}}{E}\frac{R}{D}$) güncellendi; `l_bent_m = R · θ_target` ile 2D/3D/DXF yay boyları ve `PT` istasyonu birebir hizalandı.
+- **Dayanıklılık & Güvenlik:** Korumalı `safeStorageGet`/`Set` ile kısıtlı ortamlarda açılış çökmesi giderildi; JSON `manualPulls` + yarıçap senkronu düzeltildi; CSV noktalı virgül/tırnak kaçışı ve Excel formül enjeksiyon koruması eklendi.
+- **Electron `Cmd/Ctrl+P` Güvenlik Senkronu:** Masaüstü yazdırma kısayolu `btnPrintCard` üzerindeki `GENEL HÜKÜM: RET` onay uyarısını tetikleyecek şekilde bağlandı.
+- **3D WebGL Sağlamlık:** `webglcontextlost`/`webglcontextrestored` kurtarma akışı, `ResizeObserver`, kullanılmayan `shadowMap` kapatma ve tekil `disposeObject3D` GPU temizliği eklendi.
+
+### Korunan (regresyon yok)
+- Cidar incelmesi (`t_nom*(D/(2*R_mm+D))`), kalınlaşma, mandrel ovalite (`*0.32`), fiber gerilme, `prt*` / `matVal*` / `kpi*` bağlantıları, TR arayüz, dark/light tema ve A4 baskı düzeni.
+
 ## [2.6.3] — 2026-10-15
 
 Yeni Özellikler & 3D Stüdyo Araçları: JSON Proje Yükleme, 3D Snapshot, Tam Ekran & Kısayollar, DXF ASME Başlık Bloğu.

@@ -325,8 +325,8 @@ describe('7. Yardımcılar, CSV, JSON Round-Trip ve DXF Üretimi', () => {
   it('generateDXFContent geçerli AutoCAD DXF bölümleri ve antet üretir', () => {
     const st = makeBaseState();
     const calc = runCalculations(st);
-    const dxf = generateDXFContent(calc, st, '2.6.3');
-    for (const token of ['SECTION', 'ENTITIES', 'CENTERLINE', 'PIPE_WALL', 'TITLE_BLOCK', 'ColdBend Pro v2.6.3', 'EOF']) {
+    const dxf = generateDXFContent(calc, st, '2.6.4');
+    for (const token of ['SECTION', 'ENTITIES', 'CENTERLINE', 'PIPE_WALL', 'TITLE_BLOCK', 'ColdBend Pro v2.6.4', 'EOF']) {
       assert.ok(dxf.includes(token), `DXF içinde eksik: ${token}`);
     }
   });
@@ -385,7 +385,7 @@ describe('8. Yerel Proje Veritabanı (db.js)', () => {
     assert.equal((await db.listBendRecords({ verdict: 'fail' })).length, 1);
 
     // JSON yedekleme / geri yükleme round-trip
-    const payload = db.exportDatabasePayload(all, '2.6.3');
+    const payload = db.exportDatabasePayload(all, '2.6.4');
     const parsedRecs = db.parseDatabasePayload(payload);
     assert.equal(parsedRecs.length, 2);
 
