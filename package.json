@@ -14,7 +14,8 @@
     "dist:mac:all": "electron-builder --mac --x64 && electron-builder --mac --arm64",
     "dist:win": "electron-builder --win",
     "dist:all": "electron-builder --mac --win",
-    "check": "node --check app.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
+    "check": "node --check engine.js && node --check db.js && node --check app.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
+    "test": "node --test tests/engine.test.js",
     "release": "npm run dist:all"
   },
   "devDependencies": {
@@ -32,6 +33,8 @@
     "publish": null,
     "files": [
       "index.html",
+      "engine.js",
+      "db.js",
       "app.js",
       "style.css",
       "lib/**/*",

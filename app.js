@@ -10,9 +10,33 @@ const UPDATE_API_URL = 'https://api.github.com/repos/SLedgehammer-dev12/Cold-Ben
 const UPDATE_CACHE_KEY = 'coldbend_update_cache';
 const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // silent auto-check at most once a day
 
+function safeStorageGet(key, fallback = null) {
+  try {
+    const val = localStorage.getItem(key);
+    return val !== null ? val : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 // Global state and calculation parameters
 const state = {
   standard: 'BOTAS_SPEC',
+  customCriteria: {
+    minMult: 30,
+    maxAllowOvality: 2.5,
+    maxAllowRipplePct: 1.0,
+    enforceMillTolThinning: false
+  },
   od: 914.4,             // Pipe Outer Diameter in mm (default 36")
   npsLabel: 'NPS 36"',
   t_nom: 14.3,           // Nominal wall thickness in mm
@@ -38,7 +62,7 @@ const state = {
   seamVisible3D: true,
   
   // Theme & New Features
-  theme: localStorage.getItem('coldbend_theme') || ((typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark'),
+  theme: safeStorageGet('coldbend_theme') || ((typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark'),
   bendType: 'overbend',  // overbend, sagbend, sidebend_right, sidebend_left, compound
   compoundHoriAngle: 0,
   compoundVertAngle: 0,
@@ -79,6 +103,11 @@ const dom = {
 
   selPreset: document.getElementById('selPreset'),
   selStandard: document.getElementById('selStandard'),
+  groupCustomSpec: document.getElementById('groupCustomSpec'),
+  inpCustomMinMult: document.getElementById('inpCustomMinMult'),
+  inpCustomMaxOvality: document.getElementById('inpCustomMaxOvality'),
+  inpCustomMaxRipple: document.getElementById('inpCustomMaxRipple'),
+  chkCustomMillTol: document.getElementById('chkCustomMillTol'),
   standardDisplayBadge: document.getElementById('standardDisplayBadge'),
   selNPS: document.getElementById('selNPS'),
   groupCustomOD: document.getElementById('groupCustomOD'),
@@ -149,6 +178,11 @@ const dom = {
   inpManualPulls: document.getElementById('inpManualPulls'),
   groupCustomRadius: document.getElementById('groupCustomRadius'),
   inpCustomRadius: document.getElementById('inpCustomRadius'),
+  radiusAdvisorBox: document.getElementById('radiusAdvisorBox'),
+  badgeRadiusAdvisor: document.getElementById('badgeRadiusAdvisor'),
+  txtRadiusRange: document.getElementById('txtRadiusRange'),
+  txtRadiusAdvisorMsg: document.getElementById('txtRadiusAdvisorMsg'),
+  btnApplyRecommendedRadius: document.getElementById('btnApplyRecommendedRadius'),
   inpTangent1: document.getElementById('inpTangent1'),
   inpTangent2: document.getElementById('inpTangent2'),
   helperTangentClamping: document.getElementById('helperTangentClamping'),
@@ -285,6 +319,7 @@ const dom = {
   btn3dResetCam: document.getElementById('btn3dResetCam'),
   btn3dFullscreen: document.getElementById('btn3dFullscreen'),
   btn3dSnapshot: document.getElementById('btn3dSnapshot'),
+  btn3dExportSTL: document.getElementById('btn3dExportSTL'),
   btn3dAutoRotate: document.getElementById('btn3dAutoRotate'),
   btn3dToggleMandrel: document.getElementById('btn3dToggleMandrel'),
   btn3dToggleSeam: document.getElementById('btn3dToggleSeam'),
@@ -312,6 +347,33 @@ const dom = {
   updateNotes: document.getElementById('updateNotes'),
   updateAssets: document.getElementById('updateAssets'),
   btnCloseUpdateModal: document.getElementById('btnCloseUpdateModal'),
+
+  // Self-Test Verification Modal
+  btnOpenSelfTest: document.getElementById('btnOpenSelfTest'),
+  selfTestModal: document.getElementById('selfTestModal'),
+  btnCloseSelfTestModal: document.getElementById('btnCloseSelfTestModal'),
+  btnCloseSelfTestModalX: document.getElementById('btnCloseSelfTestModalX'),
+  btnRunSelfTest: document.getElementById('btnRunSelfTest'),
+  btnExportSelfTest: document.getElementById('btnExportSelfTest'),
+  selfTestSummary: document.getElementById('selfTestSummary'),
+  tbodySelfTest: document.getElementById('tbodySelfTest'),
+
+  // Local Project & Bend Log Database Modal
+  btnOpenBendLog: document.getElementById('btnOpenBendLog'),
+  bendLogCountBadge: document.getElementById('bendLogCountBadge'),
+  bendLogModal: document.getElementById('bendLogModal'),
+  btnCloseBendLogModal: document.getElementById('btnCloseBendLogModal'),
+  btnCloseBendLogModalX: document.getElementById('btnCloseBendLogModalX'),
+  bendLogStatusBar: document.getElementById('bendLogStatusBar'),
+  inpBendLogSearch: document.getElementById('inpBendLogSearch'),
+  selBendLogVerdict: document.getElementById('selBendLogVerdict'),
+  btnSaveCurrentBend: document.getElementById('btnSaveCurrentBend'),
+  btnSaveAsNewBend: document.getElementById('btnSaveAsNewBend'),
+  tbodyBendLog: document.getElementById('tbodyBendLog'),
+  btnExportBendLogCSV: document.getElementById('btnExportBendLogCSV'),
+  btnExportBendLogDB: document.getElementById('btnExportBendLogDB'),
+  btnImportBendLogDB: document.getElementById('btnImportBendLogDB'),
+  fileImportBendLogDB: document.getElementById('fileImportBendLogDB'),
 
   // Printable Card Dynamic References
   prtDocNo: document.getElementById('prtDocNo'),
@@ -410,810 +472,38 @@ const dom = {
   masterVerdictCount: document.getElementById('masterVerdictCount')
 };
 
-// Preset Configurations
-const PRESETS = {
-  botas_36: {
-    standard: 'BOTAS_SPEC',
-    od: 914.4,
-    npsSelect: '914.4',
-    t_nom: 14.3,
-    ca: 1.0,
-    length: 12.0,
-    tangent1: 1.8,
-    tangent2: 1.8,
-    smys: 485,
-    seamType: 'SAWH',
-    seamAngle: 0,
-    targetAngle: 10.0,
-    radiusMultiplier: 40,
-    designPressure: 75.0,
-    designFactor: 0.72,
-    useMandrel: true,
-    bendType: 'overbend',
-    clockPos: '3'
-  },
-  asme_24: {
-    standard: 'ASME_B31_8',
-    od: 610.0,
-    npsSelect: '610.0',
-    t_nom: 11.9,
-    ca: 0.5,
-    length: 12.2,
-    tangent1: 1.6,
-    tangent2: 1.6,
-    smys: 450,
-    seamType: 'SAWL',
-    seamAngle: 0,
-    targetAngle: 12.5,
-    radiusMultiplier: 30,
-    designPressure: 80.0,
-    designFactor: 0.72,
-    useMandrel: true,
-    bendType: 'sidebend_right',
-    clockPos: '12'
-  },
-  asme_16: {
-    standard: 'ASME_B31_4',
-    od: 406.4,
-    npsSelect: '406.4',
-    t_nom: 9.5,
-    ca: 1.5,
-    length: 12.0,
-    tangent1: 1.5,
-    tangent2: 1.5,
-    smys: 360,
-    seamType: 'SAWL',
-    seamAngle: 0,
-    targetAngle: 14.0,
-    radiusMultiplier: 24,
-    designPressure: 64.0,
-    designFactor: 0.72,
-    useMandrel: true,
-    bendType: 'sagbend',
-    clockPos: '9'
-  },
-  tanap_48: {
-    standard: 'BOTAS_SPEC',
-    od: 1219.2,
-    npsSelect: '1219.2',
-    t_nom: 19.1,
-    ca: 1.0,
-    length: 12.2,
-    tangent1: 2.0,
-    tangent2: 2.0,
-    smys: 485,
-    seamType: 'SAWH',
-    seamAngle: 0,
-    targetAngle: 8.5,
-    radiusMultiplier: 40,
-    designPressure: 90.0,
-    designFactor: 0.60,
-    useMandrel: true,
-    bendType: 'overbend',
-    clockPos: '3'
-  },
-  dist_10: {
-    standard: 'ASME_B31_8',
-    od: 273.1,
-    npsSelect: '273.1',
-    t_nom: 6.4,
-    ca: 0.5,
-    length: 11.8,
-    tangent1: 1.2,
-    tangent2: 1.2,
-    smys: 245,
-    seamType: 'SMLS',
-    seamAngle: 0,
-    targetAngle: 16.0,
-    radiusMultiplier: 18,
-    designPressure: 40.0,
-    designFactor: 0.50,
-    useMandrel: false,
-    bendType: 'overbend',
-    clockPos: '3'
-  }
-};
+// Pure Calculation & Standards Engine (loaded via <script src="engine.js"> before app.js)
+const {
+  PRESETS,
+  parseLocaleFloat,
+  clampNum,
+  csvCell,
+  getNominalNpsInches,
+  getPipeMillWallTolerance,
+  getTemperatureDeratingFactor,
+  getBendingMachineClass,
+  parseColdBendJSON,
+  runSelfTestSuite,
+  buildBinarySTLFromTriangles,
+  recommendBendRadius
+} = window.ColdBendEngine;
 
-/* ==========================================================================
-   Engineering Calculation Engine
-   ========================================================================== */
+let lastRecommendedRadiusMult = null;
 
-/**
- * Helper to determine nominal pipe size category in inches (ASME B36.10M / API 5L)
- * Pipe sizes NPS 12 and smaller have outer diameter up to 12.75" (323.85 mm).
- * Pipe sizes NPS 14 and larger have outer diameter equal to nominal size.
- */
-function getNominalNpsInches(odMm) {
-  if (odMm <= 325.0) return 12.0; // NPS 12 (DN 300 / OD 323.9 mm) and smaller
-  return Math.round((odMm / 25.4) * 10) / 10;
-}
+const calculateMinimumBendRadiusMultiplier = (standard, odMm) =>
+  window.ColdBendEngine.calculateMinimumBendRadiusMultiplier(standard, odMm, state.customCriteria);
 
-/**
- * API 5L Table 11 / BOTAŞ Hat Boruları Teknik Şartnamesi
- * Boru Üretimi Et Kalınlığı Negatif İmalat Toleransı (Δt_mill)
- */
-function getPipeMillWallTolerance(tNomMm, seamType) {
-  const t = Math.max(0, Number(tNomMm) || 0);
-  let minusTolMm = 0;
-  let ruleLabel = '';
+const getStandardCriteria = (standard, odMm, tNomMm, seamType) =>
+  window.ColdBendEngine.getStandardCriteria(standard, odMm, tNomMm, seamType, state.customCriteria);
 
-  if (seamType === 'SMLS') {
-    // Dikişsiz (Seamless) hat boruları (API 5L Tablo 11)
-    if (t <= 4.0) {
-      minusTolMm = 0.50;
-      ruleLabel = '-0.50 mm (SMLS t ≤ 4 mm)';
-    } else if (t < 25.0) {
-      minusTolMm = 0.125 * t;
-      ruleLabel = '-%12.5 t_nom (SMLS 4 < t < 25 mm)';
-    } else {
-      const pct10 = 0.10 * t;
-      if (3.0 >= pct10) {
-        minusTolMm = 3.0;
-        ruleLabel = '-3.00 mm (SMLS t ≥ 25 mm)';
-      } else {
-        minusTolMm = pct10;
-        ruleLabel = '-%10.0 t_nom (SMLS t ≥ 25 mm)';
-      }
-    }
-  } else {
-    // Kaynaklı (SAWH, SAWL, ERW) hat boruları (API 5L Tablo 11 / BOTAŞ)
-    if (t <= 5.0) {
-      minusTolMm = 0.50;
-      ruleLabel = '-0.50 mm (Kaynaklı t ≤ 5 mm)';
-    } else if (t < 15.0) {
-      minusTolMm = 0.10 * t;
-      ruleLabel = '-%10.0 t_nom (Kaynaklı 5 < t < 15 mm)';
-    } else {
-      minusTolMm = 1.50;
-      ruleLabel = '-1.50 mm (Kaynaklı t ≥ 15 mm)';
-    }
-  }
+const validateClockSafety = (bendType, clockPos, customAngle) =>
+  window.ColdBendEngine.validateClockSafety(bendType, clockPos, customAngle, state.seamType, state.compoundRollAngle);
 
-  const minusTolPct = t > 0 ? (minusTolMm / t) * 100 : 0;
-  const tMinMillMm = Math.max(0, t - minusTolMm);
+const runCalculations = () => window.ColdBendEngine.runCalculations(state);
 
-  return {
-    minusTolMm,
-    minusTolPct,
-    tMinMillMm,
-    ruleLabel
-  };
-}
+const calculateAsBuiltEvaluation = (calc) => window.ColdBendEngine.calculateAsBuiltEvaluation(calc, state);
 
-function calculateMinimumBendRadiusMultiplier(standard, odMm) {
-  const npsInches = getNominalNpsInches(odMm);
-  
-  if (standard === 'ASME_B31_8') {
-    // ASME B31.8 Table 841.2.3-1 (NPS 12 and smaller: 18D)
-    if (npsInches <= 12) return 18;
-    if (npsInches <= 14) return 21;
-    if (npsInches <= 16) return 24;
-    if (npsInches <= 18) return 27;
-    return 30; // NPS 20 and larger
-  } else if (standard === 'ASME_B31_4') {
-    // ASME B31.4 Section 406.2.1 (NPS 12 and smaller: 18D)
-    if (npsInches <= 12) return 18;
-    if (npsInches <= 14) return 21;
-    if (npsInches <= 16) return 24;
-    if (npsInches <= 18) return 27;
-    return 30;
-  } else if (standard === 'EN_1594') {
-    // EN 1594 Md. 8.4 / EN 14161 (Avrupa Gaz İletim Hatları: DN <= 300: 20D, DN <= 600: 30D, DN > 600: 40D)
-    if (npsInches <= 12) return 20;
-    if (npsInches <= 24) return 30;
-    return 40;
-  } else if (standard === 'CSA_Z662') {
-    // CSA Z662 Clause 6.2.3 Table 6.1 (Kanada Boru Hattı Standardı)
-    if (npsInches <= 12) return 18;
-    if (npsInches <= 14) return 21;
-    if (npsInches <= 16) return 24;
-    if (npsInches <= 18) return 27;
-    return 30;
-  } else if (standard === 'BOTAS_SPEC') {
-    // Employer strict specification (NPS <= 12: 18D, NPS <= 16: 24D, NPS <= 24: 30D, > 24: 40D)
-    if (npsInches <= 12) return 18;
-    if (npsInches <= 16) return 24;
-    if (npsInches <= 24) return 30;
-    return 40; // NPS > 24" (e.g., 28", 30", 36", 48", 56")
-  }
-  return 30;
-}
-
-/**
- * Seçilen Referans Mühendislik Standardına Göre Kabul Kriterleri Matrisi
- */
-function getStandardCriteria(standard, odMm, tNomMm, seamType) {
-  const npsInches = getNominalNpsInches(odMm);
-  const minMult = calculateMinimumBendRadiusMultiplier(standard, odMm);
-  const millTol = getPipeMillWallTolerance(tNomMm, seamType);
-
-  // Default ASME Method 2 deflection limit (deg / D)
-  let asmeM2 = 1.9;
-  if (npsInches <= 12) asmeM2 = 3.2;
-  else if (npsInches <= 14) asmeM2 = 2.7;
-  else if (npsInches <= 16) asmeM2 = 2.4;
-  else if (npsInches <= 18) asmeM2 = 2.1;
-
-  if (standard === 'BOTAS_SPEC') {
-    const botasM2 = Number(((180 / Math.PI) / minMult).toFixed(2));
-    return {
-      code: 'BOTAS_SPEC',
-      badgeName: 'BOTAŞ Şartnamesi (Sıkı)',
-      shortRef: 'BOTAŞ / API 5L Tablo 11',
-      minMult,
-      maxAllowOvality: 2.00,
-      ovalityRefText: '%2.00 (BOTAŞ Sıkı Kriter)',
-      maxAllowRipplePct: 0.5,
-      rippleRefText: '%0.5 D (BOTAŞ Sıkı Kriter)',
-      method2Limit: Math.min(asmeM2, botasM2),
-      method2RefText: 'BOTAŞ Sıkı R_min Sınırı',
-      enforceMillTolThinning: true,
-      millTol
-    };
-  } else if (standard === 'EN_1594') {
-    const enM2 = Number(((180 / Math.PI) / minMult).toFixed(2));
-    return {
-      code: 'EN_1594',
-      badgeName: 'EN 1594 (Md. 8.4 Avrupa)',
-      shortRef: 'EN 1594 Md. 8.4',
-      minMult,
-      maxAllowOvality: 2.00,
-      ovalityRefText: '%2.00 (EN 1594 Md. 8.4)',
-      maxAllowRipplePct: 0.5,
-      rippleRefText: '%0.5 D (EN 1594 Md. 8.4)',
-      method2Limit: enM2,
-      method2RefText: 'EN 1594 Md. 8.4',
-      enforceMillTolThinning: false,
-      millTol
-    };
-  } else if (standard === 'CSA_Z662') {
-    return {
-      code: 'CSA_Z662',
-      badgeName: 'CSA Z662 (Md. 6.2.3 Kanada)',
-      shortRef: 'CSA Z662 Tablo 6.1',
-      minMult,
-      maxAllowOvality: 2.50,
-      ovalityRefText: '%2.50 (CSA Z662 Md. 6.2.3)',
-      maxAllowRipplePct: 1.0,
-      rippleRefText: '%1.0 D (CSA Z662 Md. 6.2.3)',
-      method2Limit: asmeM2,
-      method2RefText: 'CSA Z662 Tablo 6.1',
-      enforceMillTolThinning: false,
-      millTol
-    };
-  } else if (standard === 'ASME_B31_4') {
-    return {
-      code: 'ASME_B31_4',
-      badgeName: 'ASME B31.4 (Md. 406.2.1)',
-      shortRef: 'ASME B31.4 Md. 406.2.1',
-      minMult,
-      maxAllowOvality: 2.50,
-      ovalityRefText: '%2.50 (ASME B31.4)',
-      maxAllowRipplePct: 1.0,
-      rippleRefText: '%1.0 D (ASME B31.4)',
-      method2Limit: asmeM2,
-      method2RefText: 'Md. 406.2.1',
-      enforceMillTolThinning: false,
-      millTol
-    };
-  } else if (standard === 'CUSTOM_SPEC') {
-    return {
-      code: 'CUSTOM_SPEC',
-      badgeName: 'Özel Şartname',
-      shortRef: 'Özel / Kullanıcı Kriteri',
-      minMult,
-      maxAllowOvality: 2.50,
-      ovalityRefText: '%2.50 (Özel / ASME)',
-      maxAllowRipplePct: 1.0,
-      rippleRefText: '%1.0 D (Özel / ASME)',
-      method2Limit: asmeM2,
-      method2RefText: 'Tablo 841.2.3-1',
-      enforceMillTolThinning: false,
-      millTol
-    };
-  }
-  // Default: ASME_B31_8
-  return {
-    code: 'ASME_B31_8',
-    badgeName: 'ASME B31.8 (Md. 841.2.3)',
-    shortRef: 'ASME B31.8 Md. 841.2.3',
-    minMult,
-    maxAllowOvality: 2.50,
-    ovalityRefText: '%2.50 (ASME B31.8)',
-    maxAllowRipplePct: 1.0,
-    rippleRefText: '%1.0 D (Tablo 841.2.3-1)',
-    method2Limit: asmeM2,
-    method2RefText: 'Tablo 841.2.3-1',
-    enforceMillTolThinning: false,
-    millTol
-  };
-}
-
-/**
- * ASME B31.8 / Employer Seam Clock Position & Neutral Axis Safety Validator
- * Overbend & Sagbend (Vertical Bending): Neutral axis is at 3:00 and 9:00 (+/- 10 deg)
- * Sidebend Right & Left (Horizontal Bending): Neutral axis is at 12:00 and 6:00 (+/- 10 deg)
- */
-function validateClockSafety(bendType, clockPos, customAngle) {
-  if (state.seamType === 'SMLS') {
-    return {
-      isSafe: true,
-      badgeText: 'DİKİŞSİZ (SMLS)',
-      badgeClass: 'pass',
-      boxClass: '',
-      lblClock: 'Dikişsiz Boru',
-      desc: 'Dikişsiz borularda boyuna veya helezoni kaynak dikişi bulunmadığından dikiş yönü kısıtlaması yoktur.',
-      angleDeg: 0
-    };
-  }
-
-  let angleDeg = 0;
-  if (clockPos === '3') angleDeg = 0;
-  else if (clockPos === '9') angleDeg = 180;
-  else if (clockPos === '12') angleDeg = 90;
-  else if (clockPos === '6') angleDeg = -90;
-  else angleDeg = customAngle;
-
-  let isSafe = true;
-  let badgeText = 'NÖTR EKSEN UYGUN';
-  let badgeClass = 'pass';
-  let boxClass = '';
-  let lblClock = clockPos === 'custom' ? `Özel (${angleDeg}°)` : `Saat ${clockPos}:00 (${angleDeg}°)`;
-  let desc = '';
-
-  if (bendType === 'overbend' || bendType === 'sagbend') {
-    const bendName = bendType === 'overbend' ? 'Tepe Bükümü (Overbend)' : 'Taban Bükümü (Sagbend)';
-    if (clockPos === '3' || clockPos === '9') {
-      isSafe = true;
-      badgeText = 'NÖTR EKSEN UYGUN';
-      badgeClass = 'pass';
-      desc = `${bendName}: Kaynak dikişi Saat ${clockPos}:00 nötr eksenindedir. Çekme ve basma gerilmelerinden muaftır (ASME KABUL).`;
-    } else if (clockPos === '12' || clockPos === '6') {
-      isSafe = false;
-      badgeText = 'KRİTİK UYARI / RET';
-      badgeClass = 'fail';
-      boxClass = 'warning';
-      const zone = (bendType === 'overbend') 
-        ? (clockPos === '12' ? 'Ekstrados (Maksimum Çekme & Cidar İncelmesi)' : 'İntrados (Maksimum Basma & Kalınlaşma)')
-        : (clockPos === '12' ? 'İntrados (Maksimum Basma)' : 'Ekstrados (Maksimum Çekme)');
-      desc = `DİKKAT: Dikiş Saat ${clockPos}:00 (${zone}) üzerindedir! ASME B31.8 gereği kaynak dikişi Saat 3:00 veya 9:00 nötr eksenine alınmalıdır.`;
-    } else {
-      const diff3 = Math.abs(angleDeg);
-      const diff9 = Math.abs(Math.abs(angleDeg) - 180);
-      const minDiff = Math.min(diff3, diff9);
-      isSafe = minDiff <= 10;
-      badgeText = isSafe ? 'NÖTR EKSEN DAHİLİ' : 'TOLERANS AŞIMI';
-      badgeClass = isSafe ? 'pass' : 'fail';
-      boxClass = isSafe ? '' : 'warning';
-      desc = isSafe 
-        ? `Özel dikiş açısı nötr eksenden ${minDiff.toFixed(0)}° sapmaktadır (±10° izin verilen tolerans dahilindedir).`
-        : `KRİTİK: Dikiş nötr eksenden ${minDiff.toFixed(0)}° sapmaktadır! İzin verilen azami sapma ±10°'dir.`;
-    }
-  } else if (bendType === 'sidebend_right' || bendType === 'sidebend_left') {
-    const sideName = bendType === 'sidebend_right' ? 'Yatay Sağ Büküm (Sidebend)' : 'Yatay Sol Büküm (Sidebend)';
-    if (clockPos === '12' || clockPos === '6') {
-      isSafe = true;
-      badgeText = 'NÖTR EKSEN UYGUN';
-      badgeClass = 'pass';
-      desc = `${sideName}: Yatay düzlemde büküldüğünden nötr eksen Saat ${clockPos}:00 (üst/alt tepe) hattındadır. Gerilme sıfırdır (KABUL).`;
-    } else if (clockPos === '3' || clockPos === '9') {
-      isSafe = false;
-      badgeText = 'KRİTİK UYARI / RET';
-      badgeClass = 'fail';
-      boxClass = 'warning';
-      desc = `DİKKAT: Yatay bükümde Saat ${clockPos}:00 iç veya dış viraj cidarındadır! Dikiş Saat 12:00 veya 6:00 nötr eksenine getirilmelidir.`;
-    } else {
-      const diff12 = Math.abs(Math.abs(angleDeg) - 90);
-      isSafe = diff12 <= 10;
-      badgeText = isSafe ? 'NÖTR EKSEN DAHİLİ' : 'TOLERANS AŞIMI';
-      badgeClass = isSafe ? 'pass' : 'fail';
-      boxClass = isSafe ? '' : 'warning';
-      desc = isSafe
-        ? `Yatay bükümde dikiş nötr eksenden ${diff12.toFixed(0)}° sapmaktadır (±10° toleransı dahilinde).`
-        : `KRİTİK: Yatay bükümde dikiş Saat 12/6 nötr ekseninden ${diff12.toFixed(0)}° sapmaktadır (Limit: ±10°)!`;
-    }
-  } else {
-    isSafe = true;
-    badgeText = '3D KOMBİNE';
-    badgeClass = 'warn';
-    const roll = state.compoundRollAngle ? state.compoundRollAngle.toFixed(1) : '45.0';
-    desc = `3D Bileşik Büküm (Kalıp Roll: ${roll}°): Dikişin nötr eksende kalması için boru büküm presinde ${roll}° döndürülerek bükülmelidir.`;
-  }
-
-  return { isSafe, badgeText, badgeClass, boxClass, lblClock, desc, angleDeg };
-}
-
-/* ==========================================================================
-   Temperature Derating Factor Engine (ASME B31.8 Table 841.1.8-1 & B31.4)
-   ========================================================================== */
-function getTemperatureDeratingFactor(tempC) {
-  if (tempC <= 121.1) return 1.000;
-  if (tempC >= 232.2) return 0.867;
-  const points = [
-    { t: 121.1, f: 1.000 },
-    { t: 148.9, f: 0.967 },
-    { t: 176.7, f: 0.933 },
-    { t: 204.4, f: 0.900 },
-    { t: 232.2, f: 0.867 }
-  ];
-  for (let i = 0; i < points.length - 1; i++) {
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    if (tempC >= p1.t && tempC <= p2.t) {
-      const ratio = (tempC - p1.t) / (p2.t - p1.t);
-      return p1.f + ratio * (p2.f - p1.f);
-    }
-  }
-  return 1.000;
-}
-
-/* ==========================================================================
-   Bending Machine Classification Engine (CRC-Evans / Superior / DMI PB Series)
-   ========================================================================== */
-function getBendingMachineClass(odMm, ramTon) {
-  let modelName = 'PB 16"-30"';
-  let capTon = 450;
-  if (odMm <= 508) {
-    modelName = 'PB 16"-30" (veya 6"-20")';
-    capTon = 450;
-  } else if (odMm <= 762) {
-    modelName = 'PB 22"-36" (veya 16"-30" HD)';
-    capTon = 750;
-  } else if (odMm <= 1067) {
-    modelName = 'PB 36"-48" (Ağır Hizmet)';
-    capTon = 1100;
-  } else {
-    modelName = 'PB 48"-60" (Süper Ağır Hizmet)';
-    capTon = 1600;
-  }
-  const isSufficient = ramTon <= capTon;
-  const utilPercent = Math.round((ramTon / capTon) * 100);
-  return {
-    modelName,
-    capacityTon: capTon,
-    isSufficient,
-    utilPercent,
-    statusText: isSufficient
-      ? `KAPASİTE DAHİLİ (%${utilPercent} Kullanım)`
-      : `YETERSİZ: %${utilPercent} Aşım (Daha Yüksek Sınıf Makine Gerekli!)`
-  };
-}
-
-function runCalculations() {
-  const odM = state.od / 1000; // in meters
-  const minMult = calculateMinimumBendRadiusMultiplier(state.standard, state.od);
-  const selectedMult = state.radiusMultiplier;
-  
-  // Radius calculation
-  const r_min_m = minMult * odM;
-  const r_bend_m = selectedMult * odM;
-  const isRadiusCompliant = selectedMult >= minMult;
-  
-  // Tangents & Arc calculation
-  const totalTangents = state.tangent1 + state.tangent2;
-  const l_arc_m = Math.max(0, state.length - totalTangents);
-  const isTangentFeasible = totalTangents < state.length;
-  
-  // Max allowable angle for this pipe joint
-  // theta_rad = l_arc / R
-  const theta_max_rad = l_arc_m / r_bend_m;
-  const theta_max_deg = (theta_max_rad * 180) / Math.PI;
-  const isAngleWithinPipeCapacity = state.targetAngle <= theta_max_deg;
-  
-  // Wall thinning & thickening
-  // Formula requested: delta_t_thin = t_nom * D / (2 * R + D)
-  const D = state.od;
-  const R_mm = r_bend_m * 1000;
-  const delta_t_thin = state.t_nom * (D / (2 * R_mm + D));
-  const t_extrados = state.t_nom - delta_t_thin;
-  const thinningPercent = (delta_t_thin / state.t_nom) * 100;
-  
-  // Intrados thickening
-  const delta_t_thick = state.t_nom * (D / (2 * R_mm - D));
-  const t_intrados = state.t_nom + delta_t_thick;
-  
-  // Design Minimum Wall Thickness (Barlow's formula per ASME B31.8 / B31.4)
-  // P in MPa: P_bar * 0.1
-  const P_mpa = state.designPressure * 0.1;
-  const S_mpa = state.smys;
-  const F = state.designFactor;
-  const E_weld = 1.0; // SAW / HFW high quality
-  const T_temp = getTemperatureDeratingFactor(state.designTemp);
-  const t_min_design = (P_mpa * D) / (2 * S_mpa * F * E_weld * T_temp) + state.ca;
-
-  // Standard-specific acceptance criteria & API 5L Table 11 pipe mill wall tolerance
-  const stdCriteria = getStandardCriteria(state.standard, state.od, state.t_nom, state.seamType);
-  const millTol = stdCriteria.millTol;
-  const isMillTolSafe = (delta_t_thin <= millTol.minusTolMm) && (t_extrados >= (t_min_design + millTol.minusTolMm));
-  const t_min_required = stdCriteria.enforceMillTolThinning
-    ? (t_min_design + millTol.minusTolMm)
-    : t_min_design;
-  const isWallThinningSafe = stdCriteria.enforceMillTolThinning
-    ? isMillTolSafe
-    : (t_extrados >= t_min_design);
-  const wallMarginMm = t_extrados - t_min_required;
-  const wallMarginPercent = (wallMarginMm / Math.max(1e-9, t_min_required)) * 100;
-  
-  // Combined Stress & Von Mises Analysis (ASME B31.8 Section 833 & ASME B31.4 Section 402.3)
-  const hoopStressMpa = (P_mpa * D) / (2 * Math.max(1, t_extrados));
-  const effectiveSMYS = S_mpa * T_temp;
-  const hoopStressPercentSmys = (hoopStressMpa / effectiveSMYS) * 100;
-
-  // Longitudinal Stress S_L: Poisson + Thermal + Elastic bending residual
-  const nu = 0.30;
-  const longStressPressure = nu * hoopStressMpa;
-  const alphaSteel = 1.17e-5;
-  const deltaT = state.designTemp - 15.0;
-  const longStressThermal = -207000 * alphaSteel * deltaT;
-  const eps_bend_fiber = (odM / 2) / Math.max(1e-9, r_bend_m);
-  const longStressBending = Math.min(207000 * eps_bend_fiber * 0.12, effectiveSMYS * 0.35);
-  const longStressMpa = longStressPressure + longStressThermal + longStressBending;
-
-  // Von Mises Equivalent Stress: S_eq = sqrt(S_h^2 - S_h*S_L + S_L^2)
-  const vonMisesStressMpa = Math.sqrt(
-    Math.max(0, hoopStressMpa * hoopStressMpa - hoopStressMpa * longStressMpa + longStressMpa * longStressMpa)
-  );
-
-  // Allowable Combined Stress Limit: 0.90 * SMYS * T (ASME B31.8 Section 833.4 / B31.4 Sec 402.3.2)
-  const allowableCombinedStressMpa = 0.90 * effectiveSMYS;
-  const combinedStressRatioPercent = (vonMisesStressMpa / allowableCombinedStressMpa) * 100;
-  const isCombinedStressCompliant = vonMisesStressMpa <= allowableCombinedStressMpa;
-  
-  // Ovality Calculation
-  // Empirical natural ovality without mandrel: (1/16) * (D / t) * (D / R) * 100%
-  const D_to_t = D / state.t_nom;
-  const D_to_R = D / R_mm;
-  let estimatedOvality = (1 / 16) * D_to_t * D_to_R * 100;
-  
-  // If internal hydraulic mandrel is used, ovality is drastically restrained
-  if (state.useMandrel) {
-    estimatedOvality = Math.min(estimatedOvality * 0.32, 1.15);
-  }
-  const maxAllowOvality = stdCriteria.maxAllowOvality;
-  const isOvalityCompliant = estimatedOvality <= maxAllowOvality;
-  const deltaID_mm = (estimatedOvality / 100) * (D - 2 * state.t_nom);
-  
-  // Springback (Elastik Geri Yaylanma) Calculation
-  // In API 5L steel bending, springback is proportional to (SMYS / E) * (R / D)
-  const E_modulus = 207000; // MPa for steel
-  // Theoretical angular springback ratio
-  const springbackRatio = (3.5 * S_mpa * r_bend_m) / (E_modulus * odM) * 0.055;
-  const springbackDeg = state.targetAngle * springbackRatio;
-  const machineAngleDeg = state.targetAngle + springbackDeg;
-  
-  // Seam orientation check using clock position safety engine
-  const clockCheck = validateClockSafety(state.bendType, state.clockPos, state.seamAngle);
-  const isSeamSafe = clockCheck.isSafe;
-  
-  // --- Standard Hydraulic Step/Pull Calculations (ASME B31.8 / B31.4 / CRC-Evans) ---
-  // Active curved arc length traversed by hydraulic bending die:
-  const l_bent_m = r_bend_m * (machineAngleDeg * Math.PI / 180);
-
-  // Max allowable pull angle per step per standard (to prevent localized wrinkling/kink):
-  // X65-X80 high grade steels: <= 1.0 deg/pull, Lower grades: <= 1.25 deg/pull
-  const maxAllowPullAngle = (S_mpa >= 450) ? 1.00 : 1.25;
-
-  // Standard step pitch: 350-450mm for >=24", 250-350mm for <24"
-  const targetStepPitch = (D >= 600) ? 0.40 : 0.30; // meters
-  const n_from_pitch = Math.round(l_bent_m / targetStepPitch);
-  const n_from_angle = Math.ceil(machineAngleDeg / maxAllowPullAngle);
-  const n_auto = Math.max(2, Math.max(n_from_pitch, n_from_angle));
-  // Manual override (2-60); empty input falls back to automatic
-  const manualPullsUsed = Number.isInteger(state.manualPulls);
-  const numPulls = manualPullsUsed ? state.manualPulls : n_auto;
-
-  // Pull start: front-anchored at Lt1, but centered in the available arc
-  // when both tangents are equal (leftover split evenly both ends).
-  const isCentered = Math.abs(state.tangent1 - state.tangent2) < 1e-6;
-  const pullShiftM = isCentered ? Math.max(0, (l_arc_m - l_bent_m) / 2) : 0;
-  const pullStartM = state.tangent1 + pullShiftM;
-  const l_t2_actual = Math.max(0, state.length - pullStartM - l_bent_m);
-
-  // --- Büküm Makinesi Kalıp & Sıkma Pimi Minimum Tutma Payı Kontrolü (CRC-Evans / DMI / BOTAŞ) ---
-  const minClampingLenM = Math.max(1.2 * odM, 1.50);
-  const isFrontClampingSafe = pullStartM >= (minClampingLenM - 0.02);
-  const isRearClampingSafe = l_t2_actual >= (minClampingLenM - 0.02);
-  const isClampingSafe = isFrontClampingSafe && isRearClampingSafe;
-
-  let clampingStatusText = 'UYGUN (Kalıp ve Sıkma Pimi Emniyetli)';
-  let clampingWarningText = '';
-  if (!isFrontClampingSafe && !isRearClampingSafe) {
-    clampingStatusText = `YETERSİZ: Hem Ön (${pullStartM.toFixed(2)}m) hem Arka (${l_t2_actual.toFixed(2)}m) teğet, makine asgari sıkma boyunun (${minClampingLenM.toFixed(2)}m) altındadır! Kaynak ağzı (bevel) ezilme riski!`;
-    clampingWarningText = `Ön (${pullStartM.toFixed(2)}m) ve Arka (${l_t2_actual.toFixed(2)}m) < Min. ${minClampingLenM.toFixed(2)} m!`;
-  } else if (!isFrontClampingSafe) {
-    clampingStatusText = `YETERSİZ: Ön teğet (${pullStartM.toFixed(2)}m) makine asgari sıkma boyunun (${minClampingLenM.toFixed(2)}m) altındadır! Bevel ezilme riski!`;
-    clampingWarningText = `Ön teğet (${pullStartM.toFixed(2)}m) < Min. ${minClampingLenM.toFixed(2)} m!`;
-  } else if (!isRearClampingSafe) {
-    clampingStatusText = `YETERSİZ: Arka teğet (${l_t2_actual.toFixed(2)}m) makine asgari sıkma boyunun (${minClampingLenM.toFixed(2)}m) altındadır!`;
-    clampingWarningText = `Arka teğet (${l_t2_actual.toFixed(2)}m) < Min. ${minClampingLenM.toFixed(2)} m!`;
-  } else {
-    clampingWarningText = `Min. ${minClampingLenM.toFixed(2)} m düzlük sağlandı (Ön: ${pullStartM.toFixed(2)} m, Arka: ${l_t2_actual.toFixed(2)} m)`;
-  }
-  
-  const pullStepPitch = l_bent_m / numPulls;
-  const pullAnglePerStep = machineAngleDeg / numPulls;
-  const netAnglePerStep = state.targetAngle / numPulls;
-  const isPullAngleCompliant = pullAnglePerStep <= (maxAllowPullAngle + 0.05);
-  
-  // --- Birim Çap Başına Sapma Açısı (Yöntem 2 / Deflection Rate per OD) ---
-  const asmeMethod2Limit = stdCriteria.method2Limit;
-  const actualDeflectionRatePerOD = (odM / r_bend_m) * (180 / Math.PI);
-  const actualDeflectionRatePerMeter = (1.0 / r_bend_m) * (180 / Math.PI);
-  const isMethod2Compliant = actualDeflectionRatePerOD <= (asmeMethod2Limit + 0.05);
-
-  // --- Ondülasyon (Ripple) Hesabı (ASME B31.8 / EN 1594 / CSA Z662 / BOTAŞ) ---
-  const maxAllowRippleMm = (stdCriteria.maxAllowRipplePct / 100) * state.od;
-  // Estimated ripple: with mandrel ~0.2% D, without mandrel on thin pipe ~1.4% D
-  const estimatedRippleMm = state.useMandrel ? (0.002 * state.od) : (D_to_t > 45 ? 0.014 * state.od : 0.0055 * state.od);
-  const isRippleCompliant = estimatedRippleMm <= maxAllowRippleMm;
-
-  // --- Global feasibility: machine-angle arc must fit into available arc ---
-  const isGeometryFeasible = l_bent_m <= l_arc_m + 1e-6;
-
-  // --- ASME B31.8 Md. 841.2.3(a)(5) Çevresel Alın Kaynağı (Girth Weld) Analizi ---
-  const pullEndM = pullStartM + l_bent_m;
-  let isGwOnPipe = true;
-  let isGwInArc = false;
-  let isGwInFrontTangent = false;
-  let isGwInRearTangent = false;
-  let girthWeldStatusText = 'Alın Kaynağı Yok (RT Gerekmez)';
-  let girthWeldBadge = 'YOK';
-  let girthWeldClass = 'pass';
-
-  if (state.girthWeldInBend) {
-    const gwDist = state.girthWeldDist;
-    isGwOnPipe = gwDist > 0 && gwDist < state.length;
-    if (!isGwOnPipe) {
-      girthWeldStatusText = `Hatalı Konum: Alın kaynağı (X=${gwDist.toFixed(2)}m) boru boyu [0 - ${state.length.toFixed(2)}m] dışındadır!`;
-      girthWeldBadge = 'HATALI KONUM';
-      girthWeldClass = 'fail';
-    } else if (gwDist >= (pullStartM - 0.02) && gwDist <= (pullEndM + 0.02)) {
-      isGwInArc = true;
-      girthWeldStatusText = `DİKKAT: Alın kaynağı (X=${gwDist.toFixed(2)}m) BÜKÜM YAYI [${pullStartM.toFixed(2)}m - ${pullEndM.toFixed(2)}m] İÇİNDEDİR. ASME B31.8 Md. 841.2.3(a)(5) gereği büküm sonrası %100 Radyografik Muayene (RT) ZORUNLUDUR!`;
-      girthWeldBadge = '%100 RT ZORUNLU';
-      girthWeldClass = 'warn';
-    } else {
-      const zoneName = gwDist < pullStartM ? `Ön Teğet [0 - ${pullStartM.toFixed(2)}m]` : `Arka Teğet [${pullEndM.toFixed(2)}m - ${state.length.toFixed(2)}m]`;
-      if (gwDist < pullStartM) isGwInFrontTangent = true;
-      else isGwInRearTangent = true;
-      girthWeldStatusText = `UYGUN: Alın kaynağı (X=${gwDist.toFixed(2)}m) ${zoneName} üzerindedir. Büküm kavisinden muaftır, standart saha RT prosedürü geçerlidir.`;
-      girthWeldBadge = 'TEĞET BÖLGEDE';
-      girthWeldClass = 'pass';
-    }
-  }
-
-  // --- Boru Ağırlığı ve Sahada Kaldırma / Rigging Yükü Hesabı (API 5L / ASME B30.20) ---
-  // API 5L / ASME B36.10M standardı çelik boru ağırlık formülü:
-  // w = 0.0246615 * (OD - WT) * WT (kg/m)
-  const weightPerMeterKg = 0.0246615 * (state.od - state.t_nom) * state.t_nom;
-  const totalPipeWeightKg = weightPerMeterKg * state.length;
-  const totalPipeWeightTon = totalPipeWeightKg / 1000;
-  // Büküm makinesine boru sürme esnasında konsol ve vinç sapanı statik taşıma yükü (yaklaşık W/2):
-  const riggingSlingLoadKg = totalPipeWeightKg / 2;
-  const riggingSlingLoadTon = riggingSlingLoadKg / 1000;
-  // ASME B30.20 / ASME P30.1 saha dinamik kaldırma faktörü DAF = 1.25 ile önerilen minimum sapan SWL:
-  const minRecommendedSlingSwlTon = riggingSlingLoadTon * 1.25;
-
-  // --- Büküm Makinesi Plastik Momenti & Ram Tonajı Hesabı (CRC-Evans / DMI / ASME) ---
-  const D_in_mm = D - 2 * state.t_nom;
-  const Z_p_mm3 = (Math.pow(D, 3) - Math.pow(Math.max(1, D_in_mm), 3)) / 6;
-  const plasticMomentKnm = (Z_p_mm3 * S_mpa) / 1e6;
-  const dieSupportSpanM = Math.max(1.0, 2.5 * odM);
-  const ramForceKn = (4 * plasticMomentKnm) / dieSupportSpanM;
-  const ramForceTon = ramForceKn / 9.80665;
-  const machineClass = getBendingMachineClass(D, ramForceTon);
-
-  const complianceChecks = [
-    { key: 'tangent', label: 'Teğetler', pass: isTangentFeasible },
-    { key: 'radius', label: 'Yarıçap', pass: isRadiusCompliant },
-    { key: 'angle', label: 'Açı Kapasitesi', pass: isAngleWithinPipeCapacity },
-    { key: 'geometry', label: 'Yay Boyu', pass: isGeometryFeasible },
-    { key: 'wall', label: 'Cidar', pass: isWallThinningSafe },
-    { key: 'ovality', label: 'Ovalite', pass: isOvalityCompliant },
-    { key: 'seam', label: 'Dikiş', pass: isSeamSafe },
-    { key: 'pull', label: 'Paso', pass: isPullAngleCompliant },
-    { key: 'method2', label: 'Yöntem 2', pass: isMethod2Compliant },
-    { key: 'ripple', label: 'Ripple', pass: isRippleCompliant },
-    { key: 'girthWeld', label: 'Alın Kaynağı', pass: !state.girthWeldInBend || isGwOnPipe },
-    { key: 'combinedStress', label: 'Bileşik Gerilme', pass: isCombinedStressCompliant },
-    { key: 'clamping', label: 'Kalıp Sıkma Payı', pass: isClampingSafe },
-    { key: 'machineForce', label: 'Makine Tonajı', pass: machineClass.isSufficient }
-  ];
-  const failedChecks = complianceChecks.filter(c => !c.pass);
-  const overallPass = failedChecks.length === 0;
-  
-  return {
-    stdCriteria,
-    millTol,
-    isMillTolSafe,
-    t_min_required,
-    maxAllowOvality,
-    minMult,
-    r_min_m,
-    r_bend_m,
-    isRadiusCompliant,
-    l_arc_m,
-    l_bent_m,
-    l_t2_actual,
-    theta_max_deg,
-    isAngleWithinPipeCapacity,
-    delta_t_thin,
-    t_extrados,
-    thinningPercent,
-    delta_t_thick,
-    t_intrados,
-    t_min_design,
-    isWallThinningSafe,
-    wallMarginMm,
-    wallMarginPercent,
-    hoopStressMpa,
-    hoopStressPercentSmys,
-    longStressMpa,
-    vonMisesStressMpa,
-    allowableCombinedStressMpa,
-    combinedStressRatioPercent,
-    isCombinedStressCompliant,
-    estimatedOvality,
-    isOvalityCompliant,
-    deltaID_mm,
-    D_to_t,
-    springbackDeg,
-    springbackRatio,
-    machineAngleDeg,
-    isSeamSafe,
-    maxAllowPullAngle,
-    numPulls,
-    manualPullsUsed,
-    pullStartM,
-    pullShiftM,
-    isCentered,
-    pullStepPitch,
-    pullAnglePerStep,
-    netAnglePerStep,
-    isPullAngleCompliant,
-    asmeMethod2Limit,
-    actualDeflectionRatePerOD,
-    actualDeflectionRatePerMeter,
-    isMethod2Compliant,
-    maxAllowRippleMm,
-    estimatedRippleMm,
-    isRippleCompliant,
-    isGeometryFeasible,
-    totalTangents,
-    isTangentFeasible,
-    minClampingLenM,
-    isFrontClampingSafe,
-    isRearClampingSafe,
-    isClampingSafe,
-    clampingStatusText,
-    clampingWarningText,
-    pullEndM,
-    isGwOnPipe,
-    isGwInArc,
-    isGwInFrontTangent,
-    isGwInRearTangent,
-    girthWeldStatusText,
-    girthWeldBadge,
-    girthWeldClass,
-    weightPerMeterKg,
-    totalPipeWeightKg,
-    totalPipeWeightTon,
-    riggingSlingLoadKg,
-    riggingSlingLoadTon,
-    minRecommendedSlingSwlTon,
-    T_temp,
-    Z_p_mm3,
-    plasticMomentKnm,
-    dieSupportSpanM,
-    ramForceKn,
-    ramForceTon,
-    machineClass,
-    complianceChecks,
-    failedChecks,
-    overallPass,
-    isOverallCompliant: overallPass
-  };
-}
+const generateDXFContent = (calc) => window.ColdBendEngine.generateDXFContent(calc, state, APP_VERSION);
 
 /* ==========================================================================
    UI Update & DOM Rendering
@@ -1231,11 +521,41 @@ function updateUI() {
     const hasStd = [...dom.selStandard.options].some(o => o.value === state.standard);
     if (hasStd) dom.selStandard.value = state.standard;
   }
+  if (dom.groupCustomSpec) {
+    dom.groupCustomSpec.style.display = state.standard === 'CUSTOM_SPEC' ? 'block' : 'none';
+  }
   dom.standardDisplayBadge.textContent = calc.stdCriteria.badgeName;
   
   // Radius calculation display
   dom.inpCalculatedRadius.value = `${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier} D)`;
   dom.badgeMaxAngleInfo.textContent = `Max: ~${calc.theta_max_deg.toFixed(1)}°`;
+
+  // Bend Radius Guidance & Recommendation Advisor
+  const radAdv = recommendBendRadius(state, calc);
+  lastRecommendedRadiusMult = radAdv.recommendedMult;
+  if (dom.radiusAdvisorBox) {
+    const toneClass = radAdv.status === 'optimal' ? 'pass' : (radAdv.status === 'adjust' ? 'warn' : 'fail');
+    dom.radiusAdvisorBox.className = `radius-advisor-box ${toneClass}`;
+    if (dom.badgeRadiusAdvisor) {
+      dom.badgeRadiusAdvisor.className = `badge-mini ${toneClass}`;
+      dom.badgeRadiusAdvisor.textContent = radAdv.badge;
+    }
+    if (dom.txtRadiusRange) {
+      dom.txtRadiusRange.textContent = radAdv.status === 'infeasible_wall'
+        ? `Min. Standart: ${radAdv.kStd}D`
+        : `Aralık: ${radAdv.kMin}D – ${radAdv.kMax.toFixed(1)}D`;
+    }
+    if (dom.txtRadiusAdvisorMsg) {
+      dom.txtRadiusAdvisorMsg.textContent = radAdv.message;
+    }
+    if (dom.btnApplyRecommendedRadius) {
+      const canApply = radAdv.recommendedMult != null && radAdv.recommendedMult !== state.radiusMultiplier;
+      dom.btnApplyRecommendedRadius.style.display = canApply ? 'inline-block' : 'none';
+      if (canApply) {
+        dom.btnApplyRecommendedRadius.textContent = `✓ Öneriyi Uygula (${radAdv.recommendedMult}D)`;
+      }
+    }
+  }
 
   // Compound 3D Bend Active Info Banner
   if (dom.compoundActiveInfo && dom.txtCompoundActiveInfo) {
@@ -1290,8 +610,9 @@ function updateUI() {
     dom.kpiDescRmin.textContent = `Seçilen ${state.radiusMultiplier}D < ${calc.minMult}D (${calc.stdCriteria.shortRef}) limitinin altında!`;
   }
   
-  // KPI 2: Theta Max (hedef + makine açısı yay uyumu birlikte)
-  dom.kpiValThetaMax.textContent = `${calc.theta_max_deg.toFixed(2)}°`;
+  // KPI 2: Theta Max (net boru yayı kapasitesi ve makine overbend açısı)
+  const machMaxDeg = calc.theta_max_deg * (1 + calc.springbackRatio);
+  dom.kpiValThetaMax.innerHTML = `${calc.theta_max_deg.toFixed(2)}° <span class="kpi-sub">(Makine ${machMaxDeg.toFixed(1)}°)</span>`;
   if (!calc.isTangentFeasible) {
     dom.kpiBadgeTheta.textContent = 'TEĞET HATASI!';
     dom.kpiBadgeTheta.className = 'status-indicator fail';
@@ -1299,11 +620,11 @@ function updateUI() {
   } else if (!calc.isAngleWithinPipeCapacity) {
     dom.kpiBadgeTheta.textContent = 'BORU AŞIMI!';
     dom.kpiBadgeTheta.className = 'status-indicator fail';
-    dom.kpiDescTheta.textContent = `Hedef açı (${state.targetAngle.toFixed(1)}°) tek boru kapasitesini (${calc.theta_max_deg.toFixed(1)}°) aşıyor!`;
+    dom.kpiDescTheta.textContent = `Hedef açı (${state.targetAngle.toFixed(1)}°) tek boru yay kapasitesini (${calc.theta_max_deg.toFixed(1)}°) aşıyor!`;
   } else if (!calc.isGeometryFeasible) {
     dom.kpiBadgeTheta.textContent = 'YAY YETERSİZ!';
     dom.kpiBadgeTheta.className = 'status-indicator fail';
-    dom.kpiDescTheta.textContent = `Makine açısı ${calc.machineAngleDeg.toFixed(1)}° için ${calc.l_bent_m.toFixed(2)}m yay gerekli, mevcut ${calc.l_arc_m.toFixed(2)}m (kalan arka: ${calc.l_t2_actual.toFixed(2)}m)`;
+    dom.kpiDescTheta.textContent = `Hedef ${state.targetAngle.toFixed(1)}° için ${calc.l_bent_m.toFixed(2)}m yay gerekli, mevcut ${calc.l_arc_m.toFixed(2)}m (kalan arka: ${calc.l_t2_actual.toFixed(2)}m)`;
   } else {
     dom.kpiBadgeTheta.textContent = 'KAPASİTE DAHİLİ';
     dom.kpiBadgeTheta.className = 'status-indicator pass';
@@ -1603,7 +924,8 @@ function selectPull(k) {
 function renderPullsTable(calc) {
   dom.tbodyPulls.innerHTML = '';
   const modeNote = `${calc.manualPullsUsed ? ' (manuel adet)' : ''}${calc.isCentered ? ' (ortalı)' : ''}`;
-  dom.pullSummaryPill.textContent = `Toplam ${calc.numPulls} Paso${modeNote} • İlerleme: ${(calc.pullStepPitch * 1000).toFixed(0)} mm • ~${calc.pullAnglePerStep.toFixed(2)}°/Paso • Büküm Boyu: ${calc.l_bent_m.toFixed(2)} m (Kalan Arka Düzlük: ${calc.l_t2_actual.toFixed(2)} m)`;
+  const tightNote = calc.isPullPitchTight ? ' • ⚠ Dar paso (< 150 mm)' : '';
+  dom.pullSummaryPill.textContent = `Toplam ${calc.numPulls} Paso${modeNote} • İlerleme: ${(calc.pullStepPitch * 1000).toFixed(0)} mm • ~${calc.pullAnglePerStep.toFixed(2)}°/Paso • Büküm Boyu: ${calc.l_bent_m.toFixed(2)} m (Kalan Arka Düzlük: ${calc.l_t2_actual.toFixed(2)} m)${tightNote}`;
 
   if (selectedPullIndex !== null && (selectedPullIndex > calc.numPulls || calc.numPulls === 0)) {
     selectedPullIndex = calc.numPulls > 0 ? calc.numPulls : null;
@@ -1681,42 +1003,44 @@ function exportPullsToCSV(calc) {
   const dateStr = new Date().toISOString().slice(0, 10);
   const filename = `ColdBend_Paso_Raporu_${safePipeNo}_${dateStr}.csv`;
 
+  const csvRow = (arr) => arr.map(csvCell).join(';');
+
   const rows = [];
   // Excel delimiter hint
   rows.push('sep=;');
   // Header metadata block
-  rows.push(['# ColdBend Pro — Saha Soğuk Büküm & QC İmalat Föyü', '', '', '', '', '', '', ''].join(';'));
-  rows.push(['Rapor Tarihi', new Date().toLocaleString('tr-TR'), '', 'Standart', state.standard, '', '', ''].join(';'));
-  rows.push(['Proje Adı', state.projectName || '-', '', 'Hat / Kesim', state.lineSection || '-', '', '', ''].join(';'));
-  rows.push(['Boru No', state.pipeNo || '-', '', 'Heat / Döküm No', state.heatNo || '-', '', '', ''].join(';'));
-  rows.push(['Nominal Dış Çap (OD)', `${state.od} mm`, '', 'Et Kalınlığı (WT)', `${state.t_nom} mm`, '', '', ''].join(';'));
-  rows.push(['Korozyon Payı (CA)', `${state.ca} mm`, '', 'Çelik Kalitesi', `${state.gradeName || 'API 5L'} (SMYS: ${state.smys} MPa)`, '', '', ''].join(';'));
+  rows.push(csvRow(['# ColdBend Pro — Saha Soğuk Büküm & QC İmalat Föyü', '', '', '', '', '', '', '']));
+  rows.push(csvRow(['Rapor Tarihi', new Date().toLocaleString('tr-TR'), '', 'Standart', state.standard, '', '', '']));
+  rows.push(csvRow(['Proje Adı', state.projectName || '-', '', 'Hat / Kesim', state.lineSection || '-', '', '', '']));
+  rows.push(csvRow(['Boru No', state.pipeNo || '-', '', 'Heat / Döküm No', state.heatNo || '-', '', '', '']));
+  rows.push(csvRow(['Nominal Dış Çap (OD)', `${state.od} mm`, '', 'Et Kalınlığı (WT)', `${state.t_nom} mm`, '', '', '']));
+  rows.push(csvRow(['Korozyon Payı (CA)', `${state.ca} mm`, '', 'Çelik Kalitesi', `${state.gradeName || 'API 5L'} (SMYS: ${state.smys} MPa)`, '', '', '']));
   const bendTypeCsv = state.bendType === 'compound'
     ? `3D Bileşik Büküm (Roll: ${(state.compoundRollAngle || 0).toFixed(1)}°, Yatay: ${(state.compoundHoriAngle || 0).toFixed(2)}°, Düşey: ${(state.compoundVertAngle || 0).toFixed(2)}°)`
     : state.bendType;
-  rows.push(['Büküm Tipi', bendTypeCsv, '', 'Kaynak Dikiş Yönü', `${state.clockPos} Saat (${state.seamAngle}°)`, '', '', ''].join(';'));
-  rows.push(['Hedef Büküm Açısı', `${state.targetAngle.toFixed(2)}°`, '', 'Elastik Geri Yaylanma', `${calc.springbackDeg.toFixed(2)}°`, '', '', ''].join(';'));
-  rows.push(['Hidrolik Makine Açısı', `${calc.machineAngleDeg.toFixed(2)}°`, '', 'Büküm Yarıçapı (R)', `${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`, '', '', ''].join(';'));
-  rows.push(['Toplam Boru Boyu', `${state.length.toFixed(2)} m`, '', 'Büküm Yayı Boyu', `${calc.l_bent_m.toFixed(2)} m`, '', '', ''].join(';'));
-  rows.push(['Birim Boru Ağırlığı', `${calc.weightPerMeterKg.toFixed(1)} kg/m`, '', 'Toplam Boru Ağırlığı', `${calc.totalPipeWeightTon.toFixed(2)} Ton (${Math.round(calc.totalPipeWeightKg)} kg)`, '', '', ''].join(';'));
-  rows.push(['Rigging Sapan Yükü', `~${calc.riggingSlingLoadTon.toFixed(2)} Ton / Sapan`, '', 'Önerilen Min. Sapan SWL', `${calc.minRecommendedSlingSwlTon.toFixed(2)} Ton (DAF=1.25)`, '', '', ''].join(';'));
-  rows.push(['Ön Düzlük (Lt1)', `${state.tangent1.toFixed(2)} m (Min: ${calc.minClampingLenM.toFixed(2)} m)`, '', 'Arka Düzlük (Lt2)', `${calc.l_t2_actual.toFixed(2)} m (${calc.isClampingSafe ? 'KABUL' : 'RET'})`, '', '', ''].join(';'));
-  rows.push(['Büküm Başlangıcı (PC)', `${calc.pullStartM.toFixed(3)} m`, '', 'Büküm Bitişi (PT)', `${calc.pullEndM.toFixed(3)} m`, '', '', ''].join(';'));
-  rows.push(['Toplam Paso Sayısı', `${calc.numPulls}`, '', 'Paso Başı İlerleme', `${(calc.pullStepPitch * 1000).toFixed(0)} mm`, '', '', ''].join(';'));
-  rows.push(['İç Mandrel Durumu', state.useMandrel ? 'Kilitli (Mandrel Devrede)' : 'Mandrelsiz Pres', '', 'Tasarım Basıncı / Sıcaklık', `${state.designPressure} bar / ${state.designTemp}°C (F=${state.designFactor}, T=${calc.T_temp.toFixed(3)})`, '', '', ''].join(';'));
+  rows.push(csvRow(['Büküm Tipi', bendTypeCsv, '', 'Kaynak Dikiş Yönü', `${state.clockPos} Saat (${state.seamAngle}°)`, '', '', '']));
+  rows.push(csvRow(['Hedef Büküm Açısı', `${state.targetAngle.toFixed(2)}°`, '', 'Elastik Geri Yaylanma', `${calc.springbackDeg.toFixed(2)}°`, '', '', '']));
+  rows.push(csvRow(['Hidrolik Makine Açısı', `${calc.machineAngleDeg.toFixed(2)}°`, '', 'Büküm Yarıçapı (R)', `${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`, '', '', '']));
+  rows.push(csvRow(['Toplam Boru Boyu', `${state.length.toFixed(2)} m`, '', 'Büküm Yayı Boyu', `${calc.l_bent_m.toFixed(2)} m`, '', '', '']));
+  rows.push(csvRow(['Birim Boru Ağırlığı', `${calc.weightPerMeterKg.toFixed(1)} kg/m`, '', 'Toplam Boru Ağırlığı', `${calc.totalPipeWeightTon.toFixed(2)} Ton (${Math.round(calc.totalPipeWeightKg)} kg)`, '', '', '']));
+  rows.push(csvRow(['Rigging Sapan Yükü', `~${calc.riggingSlingLoadTon.toFixed(2)} Ton / Sapan`, '', 'Önerilen Min. Sapan SWL', `${calc.minRecommendedSlingSwlTon.toFixed(2)} Ton (DAF=1.25)`, '', '', '']));
+  rows.push(csvRow(['Ön Düzlük (Lt1)', `${state.tangent1.toFixed(2)} m (Min: ${calc.minClampingLenM.toFixed(2)} m)`, '', 'Arka Düzlük (Lt2)', `${calc.l_t2_actual.toFixed(2)} m (${calc.isClampingSafe ? 'KABUL' : 'RET'})`, '', '', '']));
+  rows.push(csvRow(['Büküm Başlangıcı (PC)', `${calc.pullStartM.toFixed(3)} m`, '', 'Büküm Bitişi (PT)', `${calc.pullEndM.toFixed(3)} m`, '', '', '']));
+  rows.push(csvRow(['Toplam Paso Sayısı', `${calc.numPulls}`, '', 'Paso Başı İlerleme', `${(calc.pullStepPitch * 1000).toFixed(0)} mm`, '', '', '']));
+  rows.push(csvRow(['İç Mandrel Durumu', state.useMandrel ? 'Kilitli (Mandrel Devrede)' : 'Mandrelsiz Pres', '', 'Tasarım Basıncı / Sıcaklık', `${state.designPressure} bar / ${state.designTemp}°C (F=${state.designFactor}, T=${calc.T_temp.toFixed(3)})`, '', '', '']));
   const csvMinWallNote = calc.stdCriteria.enforceMillTolThinning
     ? `${calc.t_extrados.toFixed(2)} mm (Min Tasarım: ${calc.t_min_design.toFixed(2)} mm, API 5L Üretim Tol: -${calc.millTol.minusTolMm.toFixed(2)} mm, Gerekli: ${calc.t_min_required.toFixed(2)} mm)`
     : `${calc.t_extrados.toFixed(2)} mm (Min: ${calc.t_min_design.toFixed(2)} mm)`;
-  rows.push(['Cidar İncelmesi', `%${calc.thinningPercent.toFixed(2)} (${calc.delta_t_thin.toFixed(2)} mm)`, '', 'Kalan Et Kalınlığı', csvMinWallNote, '', '', ''].join(';'));
-  rows.push(['Ovalleşme', `%${calc.estimatedOvality.toFixed(2)} (Limit: ≤ ${calc.maxAllowOvality.toFixed(2)}%)`, '', 'Ondülasyon (Ripple)', `${calc.estimatedRippleMm.toFixed(2)} mm (Limit: ≤ ${calc.maxAllowRippleMm.toFixed(2)} mm / %${calc.stdCriteria.maxAllowRipplePct.toFixed(1)} D)`, '', '', ''].join(';'));
-  rows.push(['Birim Çap Başına Açı', `${calc.actualDeflectionRatePerOD.toFixed(2)}°/D (Limit: ≤ ${calc.asmeMethod2Limit.toFixed(2)}°/D)`, '', 'Alın Kaynağı', calc.girthWeldBadge || 'YOK', '', '', ''].join(';'));
-  rows.push(['Bileşik Gerilme (Von Mises)', `${calc.vonMisesStressMpa.toFixed(1)} MPa (Limit: ≤ ${calc.allowableCombinedStressMpa.toFixed(1)} MPa)`, '', 'Gerilme Kullanım Oranı', `%${calc.combinedStressRatioPercent.toFixed(1)} (${calc.isCombinedStressCompliant ? 'KABUL' : 'RET'})`, '', '', ''].join(';'));
-  rows.push(['Plastik Moment (Mp)', `${calc.plasticMomentKnm.toFixed(1)} kNm`, '', 'Tahmini Ram Kuvveti (Fram)', `${calc.ramForceKn.toFixed(0)} kN (~${calc.ramForceTon.toFixed(1)} Ton)`, '', '', ''].join(';'));
-  rows.push(['Önerilen Büküm Makinesi', `${calc.machineClass.modelName} (%${calc.machineClass.utilPercent} Kullanım - ${calc.machineClass.isSufficient ? 'KABUL' : 'RET'})`, '', 'Kalıp Mesnet Açıklığı', `${calc.dieSupportSpanM.toFixed(2)} m (~2.5D)`, '', '', ''].join(';'));
-  rows.push(['GENEL HÜKÜM', calc.overallPass ? 'UYGUN (KABUL)' : 'RET (KUSURLU)', '', '', '', '', '', ''].join(';'));
+  rows.push(csvRow(['Cidar İncelmesi', `%${calc.thinningPercent.toFixed(2)} (${calc.delta_t_thin.toFixed(2)} mm)`, '', 'Kalan Et Kalınlığı', csvMinWallNote, '', '', '']));
+  rows.push(csvRow(['Ovalleşme', `%${calc.estimatedOvality.toFixed(2)} (Limit: ≤ ${calc.maxAllowOvality.toFixed(2)}%)`, '', 'Ondülasyon (Ripple)', `${calc.estimatedRippleMm.toFixed(2)} mm (Limit: ≤ ${calc.maxAllowRippleMm.toFixed(2)} mm / %${calc.stdCriteria.maxAllowRipplePct.toFixed(1)} D)`, '', '', '']));
+  rows.push(csvRow(['Birim Çap Başına Açı', `${calc.actualDeflectionRatePerOD.toFixed(2)}°/D (Limit: ≤ ${calc.asmeMethod2Limit.toFixed(2)}°/D)`, '', 'Alın Kaynağı', calc.girthWeldBadge || 'YOK', '', '', '']));
+  rows.push(csvRow(['Bileşik Gerilme (Von Mises)', `${calc.vonMisesStressMpa.toFixed(1)} MPa (Limit: ≤ ${calc.allowableCombinedStressMpa.toFixed(1)} MPa)`, '', 'Gerilme Kullanım Oranı', `%${calc.combinedStressRatioPercent.toFixed(1)} (${calc.isCombinedStressCompliant ? 'KABUL' : 'RET'})`, '', '', '']));
+  rows.push(csvRow(['Plastik Moment (Mp)', `${calc.plasticMomentKnm.toFixed(1)} kNm`, '', 'Tahmini Ram Kuvveti (Fram)', `${calc.ramForceKn.toFixed(0)} kN (~${calc.ramForceTon.toFixed(1)} Ton)`, '', '', '']));
+  rows.push(csvRow(['Önerilen Büküm Makinesi', `${calc.machineClass.modelName} (%${calc.machineClass.utilPercent} Kullanım - ${calc.machineClass.isSufficient ? 'KABUL' : 'RET'})`, '', 'Kalıp Mesnet Açıklığı', `${calc.dieSupportSpanM.toFixed(2)} m (~2.5D)`, '', '', '']));
+  rows.push(csvRow(['GENEL HÜKÜM', calc.overallPass ? 'UYGUN (KABUL)' : 'RET (KUSURLU)', '', '', '', '', '', '']));
   rows.push('');
   // Pulls Table Header
-  rows.push(['Paso #', 'Boru Başı Mesafesi (m)', 'Kalıp İlerlemesi (mm)', 'Paso Açısı (°/Paso)', 'Kümülatif Makine Açısı (°)', 'Kümülatif Net Açı (°)', 'Pres / Mandrel Durumu', 'Standart Limiti'].join(';'));
+  rows.push(csvRow(['Paso #', 'Boru Başı Mesafesi (m)', 'Kalıp İlerlemesi (mm)', 'Paso Açısı (°/Paso)', 'Kümülatif Makine Açısı (°)', 'Kümülatif Net Açı (°)', 'Pres / Mandrel Durumu', 'Standart Limiti']));
 
   let currentPos = calc.pullStartM;
   let cumMachAngle = 0;
@@ -1727,7 +1051,7 @@ function exportPullsToCSV(calc) {
     cumMachAngle += calc.pullAnglePerStep;
     cumNetAngle += calc.netAnglePerStep;
 
-    rows.push([
+    rows.push(csvRow([
       `Paso #${i}`,
       currentPos.toFixed(3),
       (calc.pullStepPitch * 1000).toFixed(0),
@@ -1736,7 +1060,7 @@ function exportPullsToCSV(calc) {
       `${cumNetAngle.toFixed(2)}°`,
       state.useMandrel ? 'Kilitli (Mandrel Devrede)' : 'Mandrelsiz Pres',
       calc.isPullAngleCompliant ? `PASS (≤ ${calc.maxAllowPullAngle.toFixed(1)}°)` : `UYARI: > ${calc.maxAllowPullAngle.toFixed(1)}°`
-    ].join(';'));
+    ]));
   }
 
   // Prepend UTF-8 BOM so Excel opens Turkish characters correctly
@@ -1788,6 +1112,7 @@ function exportPullsToJSON(calc) {
     },
     pipeSpecifications: {
       standard: state.standard,
+      customCriteria: state.standard === 'CUSTOM_SPEC' ? { ...state.customCriteria } : null,
       outerDiameter_mm: state.od,
       nominalWallThickness_mm: state.t_nom,
       corrosionAllowance_mm: state.ca,
@@ -1833,7 +1158,8 @@ function exportPullsToJSON(calc) {
       pullEnd_m: Number(calc.pullEndM.toFixed(3)),
       useMandrel: state.useMandrel,
       girthWeldInBend: state.girthWeldInBend,
-      girthWeldDistance_m: state.girthWeldDist
+      girthWeldDistance_m: state.girthWeldDist,
+      manualPulls: state.manualPulls
     },
     integrityResults: {
       overallPass: calc.overallPass,
@@ -1881,63 +1207,6 @@ function exportPullsToJSON(calc) {
   triggerDownload(blob, filename);
 }
 
-function parseColdBendJSON(json) {
-  if (!json || typeof json !== 'object') return null;
-  if (json.application === 'ColdBend Pro' || json.pipeSpecifications || json.bendDesign) {
-    const proj = json.project || {};
-    const pipe = json.pipeSpecifications || {};
-    const bend = json.bendDesign || {};
-    const comp = bend.compoundDetails || {};
-    const asb = json.asBuilt || (json.siteAsBuiltVerification ? {
-      spoolNo: json.siteAsBuiltVerification.spoolNo,
-      date: json.siteAsBuiltVerification.date,
-      measuredAngle: json.siteAsBuiltVerification.measuredAngle,
-      measuredWT: json.siteAsBuiltVerification.measuredWT,
-      measuredOvality: json.siteAsBuiltVerification.measuredOvality,
-      measuredRipple: json.siteAsBuiltVerification.measuredRipple,
-      inspector: json.siteAsBuiltVerification.inspector
-    } : null);
-
-    return {
-      projectName: proj.name,
-      lineSection: proj.lineSection,
-      chainageKP: proj.chainageKP,
-      pipeNo: proj.pipeNo,
-      heatNo: proj.heatNo,
-      reportNo: proj.reportNo,
-      standard: pipe.standard,
-      od: pipe.outerDiameter_mm,
-      t_nom: pipe.nominalWallThickness_mm,
-      ca: pipe.corrosionAllowance_mm,
-      smys: pipe.smys_mpa,
-      gradeName: pipe.steelGrade,
-      length: pipe.pipeLength_m,
-      seamType: pipe.seamType,
-      clockPos: pipe.seamClockPosition,
-      seamAngle: pipe.seamAngle_deg,
-      designPressure: pipe.designPressure_bar,
-      designFactor: pipe.designFactor,
-      designTemp: pipe.designTemperature_C,
-      bendType: bend.bendType,
-      targetAngle: bend.targetAngle_deg,
-      compoundHoriAngle: comp.horizontalAngle_deg,
-      compoundHoriDir: comp.horizontalDirection,
-      compoundVertAngle: comp.verticalAngle_deg,
-      compoundVertDir: comp.verticalDirection,
-      compoundRollAngle: comp.machineRollAngle_deg,
-      radiusMultiplier: bend.radiusMultiplier,
-      tangent1: bend.frontTangent_m,
-      tangent2: bend.rearTangentDesign_m,
-      useMandrel: bend.useMandrel,
-      girthWeldInBend: bend.girthWeldInBend,
-      girthWeldDist: bend.girthWeldDistance_m,
-      manualPulls: bend.manualPulls,
-      asBuilt: asb
-    };
-  }
-  return json;
-}
-
 function importProjectFromJSON(file) {
   if (!file) return;
   const reader = new FileReader();
@@ -1965,290 +1234,6 @@ function importProjectFromJSON(file) {
 /* ==========================================================================
    2D Vector CAD Drawing Exporters (AutoCAD DXF & Vector SVG)
    ========================================================================== */
-function generateDXFContent(calc) {
-  const lines = [];
-  const add = (code, val) => { lines.push(String(code), String(val)); };
-  
-  // Header section (AutoCAD R12/2000 ASCII compatibility)
-  add(0, 'SECTION'); add(2, 'HEADER');
-  add(9, '$ACADVER'); add(1, 'AC1009');
-  add(9, '$INSUNITS'); add(70, 4); // Millimeters (1:1 real world metric)
-  add(0, 'ENDSEC');
-  
-  // Tables section: linetypes & layers
-  add(0, 'SECTION'); add(2, 'TABLES');
-  add(0, 'TABLE'); add(2, 'LTYPE'); add(70, 1);
-  add(0, 'LTYPE'); add(2, 'CENTER'); add(70, 0); add(3, 'Centerline ____ _ ____'); add(72, 65); add(73, 4); add(40, 25.0);
-  add(49, 15.0); add(49, -4.0); add(49, 2.0); add(49, -4.0);
-  add(0, 'ENDTAB');
-  
-  add(0, 'TABLE'); add(2, 'LAYER'); add(70, 7);
-  add(0, 'LAYER'); add(2, 'CENTERLINE'); add(70, 0); add(62, 3); add(6, 'CENTER'); // Green
-  add(0, 'LAYER'); add(2, 'PIPE_WALL'); add(70, 0); add(62, 7); add(6, 'CONTINUOUS'); // White
-  add(0, 'LAYER'); add(2, 'DIMENSIONS'); add(70, 0); add(62, 6); add(6, 'CONTINUOUS'); // Magenta
-  add(0, 'LAYER'); add(2, 'PULL_STATIONS'); add(70, 0); add(62, 4); add(6, 'CONTINUOUS'); // Cyan
-  add(0, 'LAYER'); add(2, 'MARKERS'); add(70, 0); add(62, 2); add(6, 'CONTINUOUS'); // Yellow
-  add(0, 'LAYER'); add(2, 'TITLE_BLOCK'); add(70, 0); add(62, 4); add(6, 'CONTINUOUS'); // Cyan
-  add(0, 'LAYER'); add(2, 'ANNOTATIONS'); add(70, 0); add(62, 1); add(6, 'CONTINUOUS'); // Red
-  add(0, 'ENDTAB');
-  add(0, 'ENDSEC');
-  
-  // Entities section
-  add(0, 'SECTION'); add(2, 'ENTITIES');
-  
-  const f = (n, d = 3) => Number(n).toFixed(d);
-  
-  const lineEntity = (layer, x1, y1, x2, y2) => {
-    add(0, 'LINE'); add(8, layer);
-    add(10, f(x1)); add(20, f(y1)); add(30, '0.0');
-    add(11, f(x2)); add(21, f(y2)); add(31, '0.0');
-  };
-  
-  const arcEntity = (layer, cx, cy, r, aStart, aEnd) => {
-    add(0, 'ARC'); add(8, layer);
-    add(10, f(cx)); add(20, f(cy)); add(30, '0.0');
-    add(40, f(r));
-    add(50, f(aStart)); add(51, f(aEnd));
-  };
-  
-  const circleEntity = (layer, cx, cy, r) => {
-    add(0, 'CIRCLE'); add(8, layer);
-    add(10, f(cx)); add(20, f(cy)); add(30, '0.0');
-    add(40, f(r));
-  };
-  
-  const textEntity = (layer, x, y, height, text, angleDeg = 0) => {
-    add(0, 'TEXT'); add(8, layer);
-    add(10, f(x)); add(20, f(y)); add(30, '0.0');
-    add(40, f(height));
-    if (angleDeg !== 0) {
-      add(50, f(angleDeg));
-    }
-    add(1, String(text));
-  };
-
-  const od_mm = state.od;
-  const r_pipe = od_mm / 2;
-  const t1_mm = calc.pullStartM * 1000;
-  const R_mm = calc.r_bend_m * 1000;
-  const theta_deg = state.targetAngle;
-  const theta_rad = (theta_deg * Math.PI) / 180;
-  const t2draw_mm = Math.max(state.tangent2, state.length - calc.pullStartM - calc.r_bend_m * theta_rad) * 1000;
-  const txtH = Math.max(80, r_pipe * 0.35);
-
-  const dimLinear = (layer, x1, y1, x2, y2, offset, label, angleDeg = 0) => {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-4) return;
-    const ux = dx / len;
-    const uy = dy / len;
-    const nx = -uy;
-    const ny = ux;
-    
-    const p1x = x1 + nx * offset;
-    const p1y = y1 + ny * offset;
-    const p2x = x2 + nx * offset;
-    const p2y = y2 + ny * offset;
-    
-    // Extension witness lines
-    const extOver = Math.sign(offset || 1) * 80;
-    lineEntity(layer, x1, y1, p1x + nx * extOver, p1y + ny * extOver);
-    lineEntity(layer, x2, y2, p2x + nx * extOver, p2y + ny * extOver);
-    
-    // Dimension line
-    lineEntity(layer, p1x, p1y, p2x, p2y);
-    
-    // 45-degree ticks
-    const tickLen = Math.max(30, Math.min(70, r_pipe * 0.14));
-    const tx = (ux + nx) * (tickLen * 0.707);
-    const ty = (uy + ny) * (tickLen * 0.707);
-    lineEntity(layer, p1x - tx, p1y - ty, p1x + tx, p1y + ty);
-    lineEntity(layer, p2x - tx, p2y - ty, p2x + tx, p2y + ty);
-    
-    // Centered label slightly offset from dimension line
-    const mx = (p1x + p2x) / 2 + nx * (txtH * 0.35);
-    const my = (p1y + p2y) / 2 + ny * (txtH * 0.35);
-    textEntity(layer, mx, my, txtH * 0.75, label, angleDeg);
-  };
-  
-  const cx = t1_mm;
-  const cy = R_mm;
-  const aStart = 270.0;
-  const aEnd = 270.0 + theta_deg;
-  
-  const dirX = Math.cos(theta_rad);
-  const dirY = Math.sin(theta_rad);
-  
-  // 1. CENTERLINE (Neutral Axis)
-  lineEntity('CENTERLINE', 0, 0, t1_mm, 0);
-  arcEntity('CENTERLINE', cx, cy, R_mm, aStart, aEnd);
-  const pt_x = cx + R_mm * Math.sin(theta_rad);
-  const pt_y = cy - R_mm * Math.cos(theta_rad);
-  const end_x = pt_x + t2draw_mm * dirX;
-  const end_y = pt_y + t2draw_mm * dirY;
-  lineEntity('CENTERLINE', pt_x, pt_y, end_x, end_y);
-  
-  // 2. PIPE WALLS (Extrados & Intrados)
-  // Intrados: radius R_mm - r_pipe
-  const R_int = Math.max(100, R_mm - r_pipe);
-  lineEntity('PIPE_WALL', 0, r_pipe, t1_mm, r_pipe);
-  arcEntity('PIPE_WALL', cx, cy, R_int, aStart, aEnd);
-  const pt_int_x = cx + R_int * Math.sin(theta_rad);
-  const pt_int_y = cy - R_int * Math.cos(theta_rad);
-  const end_int_x = pt_int_x + t2draw_mm * dirX;
-  const end_int_y = pt_int_y + t2draw_mm * dirY;
-  lineEntity('PIPE_WALL', pt_int_x, pt_int_y, end_int_x, end_int_y);
-  
-  // Extrados: radius R_mm + r_pipe
-  const R_ext = R_mm + r_pipe;
-  lineEntity('PIPE_WALL', 0, -r_pipe, t1_mm, -r_pipe);
-  arcEntity('PIPE_WALL', cx, cy, R_ext, aStart, aEnd);
-  const pt_ext_x = cx + R_ext * Math.sin(theta_rad);
-  const pt_ext_y = cy - R_ext * Math.cos(theta_rad);
-  const end_ext_x = pt_ext_x + t2draw_mm * dirX;
-  const end_ext_y = pt_ext_y + t2draw_mm * dirY;
-  lineEntity('PIPE_WALL', pt_ext_x, pt_ext_y, end_ext_x, end_ext_y);
-  
-  // End caps
-  lineEntity('PIPE_WALL', 0, -r_pipe, 0, r_pipe);
-  lineEntity('PIPE_WALL', end_ext_x, end_ext_y, end_int_x, end_int_y);
-  
-  // 3. MARKERS (PC, PT, Girth Weld)
-  circleEntity('MARKERS', t1_mm, 0, r_pipe * 0.15);
-  textEntity('MARKERS', t1_mm, r_pipe * 1.5, r_pipe * 0.35, `PC (X=${(calc.pullStartM).toFixed(2)}m)`);
-  
-  circleEntity('MARKERS', pt_x, pt_y, r_pipe * 0.15);
-  textEntity('MARKERS', pt_x, pt_y + r_pipe * 1.5, r_pipe * 0.35, `PT (X=${(calc.pullEndM).toFixed(2)}m)`);
-  
-  // Girth weld marker if present
-  if (state.girthWeldInBend && calc.isGwOnPipe) {
-    const gw_dist_mm = state.girthWeldDist * 1000;
-    let gw_x = 0, gw_y = 0;
-    if (gw_dist_mm <= t1_mm) {
-      gw_x = gw_dist_mm;
-      gw_y = 0;
-      lineEntity('MARKERS', gw_x, -r_pipe * 1.2, gw_x, r_pipe * 1.2);
-    } else if (gw_dist_mm <= (t1_mm + calc.l_bent_m * 1000)) {
-      const arcDist = gw_dist_mm - t1_mm;
-      const arcAngle = (arcDist / R_mm);
-      gw_x = cx + R_mm * Math.sin(arcAngle);
-      gw_y = cy - R_mm * Math.cos(arcAngle);
-      const radX = Math.sin(arcAngle);
-      const radY = -Math.cos(arcAngle);
-      lineEntity('MARKERS', gw_x - radX * r_pipe * 1.2, gw_y - radY * r_pipe * 1.2, gw_x + radX * r_pipe * 1.2, gw_y + radY * r_pipe * 1.2);
-    } else {
-      const t2Dist = gw_dist_mm - t1_mm - calc.l_bent_m * 1000;
-      gw_x = pt_x + t2Dist * dirX;
-      gw_y = pt_y + t2Dist * dirY;
-      const perpX = -dirY;
-      const perpY = dirX;
-      lineEntity('MARKERS', gw_x - perpX * r_pipe * 1.2, gw_y - perpY * r_pipe * 1.2, gw_x + perpX * r_pipe * 1.2, gw_y + perpY * r_pipe * 1.2);
-    }
-    textEntity('MARKERS', gw_x, gw_y + r_pipe * 1.8, r_pipe * 0.35, `GW (X=${state.girthWeldDist.toFixed(2)}m - %100 RT)`);
-  }
-  
-  // 4. PULL STATIONS
-  const numPulls = calc.numPulls || 1;
-  for (let i = 1; i <= numPulls; i++) {
-    const fraction = i / numPulls;
-    const aStep = theta_rad * fraction;
-    const px = cx + R_mm * Math.sin(aStep);
-    const py = cy - R_mm * Math.cos(aStep);
-    const radX = Math.sin(aStep);
-    const radY = -Math.cos(aStep);
-    lineEntity('PULL_STATIONS', px - radX * r_pipe * 0.9, py - radY * r_pipe * 0.9, px + radX * r_pipe * 0.9, py + radY * r_pipe * 0.9);
-    textEntity('PULL_STATIONS', px, py - r_pipe * 1.4, r_pipe * 0.22, `P#${i}`);
-  }
-
-  // 5. DIMENSION ENTITIES (Lt1, Lt2, OD, Radius & Arc)
-  // Front tangent dimension
-  dimLinear('DIMENSIONS', 0, r_pipe, t1_mm, r_pipe, r_pipe * 0.85, `Lt1 = ${(calc.pullStartM).toFixed(3)} m (${Math.round(t1_mm)} mm)`);
-
-  // Rear tangent dimension
-  dimLinear('DIMENSIONS', pt_ext_x, pt_ext_y, end_ext_x, end_ext_y, -r_pipe * 0.85, `Lt2 = ${(calc.l_t2_actual).toFixed(3)} m (${Math.round(t2draw_mm)} mm)`, theta_deg);
-
-  // Pipe OD dimension at infeed
-  dimLinear('DIMENSIONS', 0, -r_pipe, 0, r_pipe, -r_pipe * 1.4, `OD ${state.od} mm (DN ${state.npsLabel})`);
-
-  // Radius leader line & Arc callout
-  const midAngleDeg = 270.0 + theta_deg / 2;
-  const midAngleRad = (midAngleDeg * Math.PI) / 180;
-  const radDirX = Math.cos(midAngleRad);
-  const radDirY = Math.sin(midAngleRad);
-  const radStartDist = R_mm - r_pipe;
-  const radEndDist = R_mm + r_pipe + r_pipe * 1.3;
-  const radP1X = cx + radStartDist * radDirX;
-  const radP1Y = cy + radStartDist * radDirY;
-  const radP2X = cx + radEndDist * radDirX;
-  const radP2Y = cy + radEndDist * radDirY;
-  lineEntity('DIMENSIONS', radP1X, radP1Y, radP2X, radP2Y);
-  const tickL = Math.max(30, r_pipe * 0.12);
-  lineEntity('DIMENSIONS', radP1X - tickL * 0.7, radP1Y - tickL * 0.7, radP1X + tickL * 0.7, radP1Y + tickL * 0.7);
-  textEntity('DIMENSIONS', radP2X + 60, radP2Y + 60, txtH * 0.82, `R = ${(calc.r_bend_m).toFixed(2)} m (${state.radiusMultiplier}D) | Aci: ${state.targetAngle.toFixed(2)} deg (Yay: ${(calc.l_bent_m).toFixed(2)} m)`);
-
-  // 6. ASME B31.8 / B31.4 TITLE BLOCK & COMPLIANCE STAMP TABLE
-  const tblX = 0;
-  const tblY = -r_pipe * 2.8 - 250;
-  const tblW = Math.max(5000, Math.min(12000, t1_mm + t2draw_mm * 0.85));
-  const rowH = Math.max(85, txtH * 1.45);
-  const numRows = 7;
-  const tblH = rowH * numRows;
-
-  // Outer border
-  lineEntity('TITLE_BLOCK', tblX, tblY, tblX + tblW, tblY);
-  lineEntity('TITLE_BLOCK', tblX + tblW, tblY, tblX + tblW, tblY - tblH);
-  lineEntity('TITLE_BLOCK', tblX + tblW, tblY - tblH, tblX, tblY - tblH);
-  lineEntity('TITLE_BLOCK', tblX, tblY - tblH, tblX, tblY);
-
-  // Horizontal divider lines
-  for (let r = 1; r < numRows; r++) {
-    lineEntity('TITLE_BLOCK', tblX, tblY - r * rowH, tblX + tblW, tblY - r * rowH);
-  }
-
-  // Row texts
-  const padX = tblX + 80;
-  const textY = (r) => tblY - r * rowH - rowH * 0.68;
-
-  // Header Banner
-  textEntity('TITLE_BLOCK', padX, textY(0), rowH * 0.44, 'COLDBEND PRO - SAHA BORU SOGUK BUKUM IMALAT VE MUHENDISLIK PLANI');
-
-  // Row 1: Proje & Boru Kimligi
-  textEntity('TITLE_BLOCK', padX, textY(1), rowH * 0.34, `Proje: ${state.projectName || '-'} | Hat: ${state.lineSection || '-'} | Boru No: ${state.pipeNo || '-'} | Heat No: ${state.heatNo || '-'} | Standart: ${state.standard}`);
-
-  // Row 2: Malzeme ve Boyutlar
-  textEntity('TITLE_BLOCK', padX, textY(2), rowH * 0.34, `Cap: DN ${state.npsLabel} (OD ${state.od} mm x WT ${state.t_nom} mm) | Celik SMYS: ${state.smys} MPa | Toplam Boru Boyu: ${state.length.toFixed(2)} m`);
-
-  // Row 3: Bukum Geometrisi
-  textEntity('TITLE_BLOCK', padX, textY(3), rowH * 0.34, `Hedef Bukum Acisi: ${state.targetAngle.toFixed(2)} deg | Makine Acisi: ${calc.machineAngleDeg.toFixed(2)} deg (Geri Yaylanma: +${calc.springbackDeg.toFixed(2)} deg) | R: ${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`);
-
-  // Row 4: Tegetler ve Pasolar
-  textEntity('TITLE_BLOCK', padX, textY(4), rowH * 0.34, `On Teget Lt1: ${state.tangent1.toFixed(3)} m | Arka Teget Lt2: ${calc.l_t2_actual.toFixed(3)} m | Bukum Yay Boyu: ${calc.l_bent_m.toFixed(3)} m | Toplam ${calc.numPulls} Paso (${(calc.pullStepPitch * 1000).toFixed(0)} mm/Paso)`);
-
-  // Row 5: Standart Kontrol Sonuclari
-  const thinningVerdict = calc.isWallThinningSafe ? 'UYGUN [PASS]' : 'UYGUN DEGIL [FAIL]';
-  const ovalityVerdict = calc.isOvalityCompliant ? 'UYGUN [PASS]' : 'ASIM [FAIL]';
-  const stressVerdict = calc.isCombinedStressCompliant ? 'UYGUN [PASS]' : 'ASIM [FAIL]';
-  const dxfTminStr = calc.stdCriteria && calc.stdCriteria.enforceMillTolThinning
-    ? `t_min+tol: ${calc.t_min_required.toFixed(2)}mm`
-    : `t_min: ${calc.t_min_design.toFixed(2)}mm`;
-  const dxfOvLim = (calc.maxAllowOvality || 2.50).toFixed(2);
-  textEntity('TITLE_BLOCK', padX, textY(5), rowH * 0.33, `Incelme: %${calc.thinningPercent.toFixed(2)} (t_ext: ${calc.t_extrados.toFixed(2)}mm >= ${dxfTminStr}) [${thinningVerdict}] | Ovallik: %${calc.estimatedOvality.toFixed(2)} (Limit: <=%${dxfOvLim}) [${ovalityVerdict}] | Gerilme: %${calc.combinedStressRatioPercent.toFixed(1)} SMYS [${stressVerdict}]`);
-
-  // Row 6: Genel Onay Durumu & Imza
-  const isApproved = Boolean(calc.overallPass ?? calc.isOverallCompliant);
-  const overallText = isApproved
-    ? 'GENEL DURUM: REFERANS STANDART VE ISVEREN SARTNAME KOSULLARINA UYGUNDUR (ONAYLANDI)'
-    : 'GENEL DURUM: STANDART / SARTNAME LIMIT ASIMI MEVCUTTUR (REVIZYON GEREKLIDIR)';
-  const dateStr = new Date().toLocaleDateString('tr-TR');
-  textEntity('TITLE_BLOCK', padX, textY(6), rowH * 0.34, `${overallText} | Tarih: ${dateStr} | Versiyon: ColdBend Pro v${APP_VERSION}`);
-  
-  add(0, 'ENDSEC');
-  add(0, 'EOF');
-  
-  return lines.join('\n');
-}
-
 function export2DToDXF(calc) {
   if (!calc) calc = runCalculations();
   const dxfContent = generateDXFContent(calc);
@@ -2933,13 +1918,36 @@ function animStepInterval(total) {
   return Math.min(ANIM_PRESS_MS + ANIM_GAP_MS, Math.max(150, Math.round(12000 / Math.max(1, total))));
 }
 let is3DInitialized = false;
+let is3DContextLost = false;
+let resizeObserver3D = null;
+
+function disposeObject3D(root) {
+  if (!root) return;
+  if (scene3D) scene3D.remove(root);
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  const collect = (obj) => {
+    if (obj.geometry) geometries.add(obj.geometry);
+    const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+    mats.forEach((mt) => {
+      if (!mt) return;
+      materials.add(mt);
+      if (mt.map) textures.add(mt.map);
+    });
+  };
+  if (typeof root.traverse === 'function') root.traverse(collect);
+  else collect(root);
+  textures.forEach((t) => { if (t && typeof t.dispose === 'function') t.dispose(); });
+  materials.forEach((m) => { if (m && typeof m.dispose === 'function') m.dispose(); });
+  geometries.forEach((g) => { if (g && typeof g.dispose === 'function') g.dispose(); });
+}
 
 function update3DGrid(isLight) {
   if (!scene3D) return;
   if (gridHelper3D) {
-    scene3D.remove(gridHelper3D);
-    if (gridHelper3D.geometry) gridHelper3D.geometry.dispose();
-    if (gridHelper3D.material) gridHelper3D.material.dispose();
+    disposeObject3D(gridHelper3D);
+    gridHelper3D = null;
   }
   const c1 = isLight ? 0x94a3b8 : 0x1e293b;
   const c2 = isLight ? 0xcbd5e1 : 0x111827;
@@ -3057,7 +2065,7 @@ function frameCameraToPipe() {
 
 function applyTheme(themeName) {
   state.theme = themeName;
-  localStorage.setItem('coldbend_theme', themeName);
+  safeStorageSet('coldbend_theme', themeName);
   const isLight = themeName === 'light';
   if (isLight) {
     document.body.classList.add('light-theme');
@@ -3112,12 +2120,30 @@ function init3DScene() {
   }
   renderer3D.setSize(width, height);
   renderer3D.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer3D.shadowMap.enabled = true;
+  renderer3D.shadowMap.enabled = false;
   renderer3D.toneMapping = THREE.ACESFilmicToneMapping;
   renderer3D.domElement.style.display = 'block';
   container.appendChild(renderer3D.domElement);
   // The wrapper already carries role="img" + label; hide the raw canvas
   renderer3D.domElement.setAttribute('aria-hidden', 'true');
+
+  // WebGL Context Loss / Restore Recovery
+  renderer3D.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    is3DContextLost = true;
+    if (dom.loading3D) {
+      dom.loading3D.style.display = 'flex';
+      dom.loading3D.textContent = 'WebGL grafik bağlamı geçici olarak kesildi — yeniden yükleniyor…';
+    }
+  });
+  renderer3D.domElement.addEventListener('webglcontextrestored', () => {
+    is3DContextLost = false;
+    if (dom.loading3D) dom.loading3D.style.display = 'none';
+    onWindowResize3D();
+    if (dom.view3D && dom.view3D.classList.contains('active')) {
+      update3DPipe(runCalculations());
+    }
+  });
   
   // OrbitControls
   if (typeof THREE.OrbitControls !== 'undefined') {
@@ -3162,24 +2188,29 @@ function init3DScene() {
   dom.loading3D.style.display = 'none';
   is3DInitialized = true;
   
-  // Animation Loop (skips GPU work while the 3D tab is hidden or tab is in background)
+  // Animation Loop (skips GPU work while the 3D tab is hidden or context lost)
   function animate() {
     requestAnimationFrame(animate);
-    if (document.hidden || !dom.view3D.classList.contains('active')) return;
+    if (is3DContextLost || document.hidden || !dom.view3D.classList.contains('active')) return;
     if (controls3D) controls3D.update();
     renderer3D.render(scene3D, camera3D);
   }
   animate();
   
-  // Resize Handler
+  // Resize Handlers (window + container ResizeObserver)
   window.addEventListener('resize', onWindowResize3D);
+  if (typeof ResizeObserver !== 'undefined' && !resizeObserver3D) {
+    resizeObserver3D = new ResizeObserver(() => onWindowResize3D());
+    resizeObserver3D.observe(container);
+  }
 }
 
 function onWindowResize3D() {
-  if (!is3DInitialized || !renderer3D) return;
+  if (!is3DInitialized || !renderer3D || is3DContextLost) return;
   const container = dom.container3D;
-  const width = container.clientWidth || 800;
-  const height = container.clientHeight || 480;
+  if (!container || container.clientWidth <= 0 || container.clientHeight <= 0) return;
+  const width = container.clientWidth;
+  const height = container.clientHeight;
   camera3D.aspect = width / height;
   camera3D.updateProjectionMatrix();
   renderer3D.setSize(width, height);
@@ -3218,12 +2249,126 @@ document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 function export3DSnapshot() {
   if (!is3DInitialized || !renderer3D || !scene3D || !camera3D) return;
   renderer3D.render(scene3D, camera3D);
-  renderer3D.domElement.toBlob((blob) => {
-    if (!blob) return;
-    const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
-    const filename = `ColdBend_3D_${safePipeNo}.png`;
-    triggerDownload(blob, filename);
+  const srcCanvas = renderer3D.domElement;
+  const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `ColdBend_3D_${safePipeNo}_${dateStr}.png`;
+
+  try {
+    const calc = runCalculations();
+    const bannerH = Math.max(76, Math.round(srcCanvas.height * 0.11));
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = srcCanvas.width;
+    outCanvas.height = srcCanvas.height + bannerH;
+    const ctx = outCanvas.getContext('2d');
+    if (ctx) {
+      const isLight = document.body.classList.contains('light-theme');
+      ctx.drawImage(srcCanvas, 0, 0);
+      ctx.fillStyle = isLight ? '#f8fafc' : '#0b0f19';
+      ctx.fillRect(0, srcCanvas.height, outCanvas.width, bannerH);
+      ctx.strokeStyle = calc.overallPass ? '#10b981' : '#ef4444';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, srcCanvas.height);
+      ctx.lineTo(outCanvas.width, srcCanvas.height);
+      ctx.stroke();
+
+      const pad = Math.max(16, Math.round(outCanvas.width * 0.018));
+      const fTitle = Math.max(13, Math.round(bannerH * 0.23));
+      const fSub = Math.max(11, Math.round(bannerH * 0.19));
+      ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+      ctx.font = `700 ${fTitle}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText(
+        `${state.projectName || 'ColdBend Pro'} • ${state.chainageKP || '-'} • Boru: ${state.pipeNo || '-'} (${state.npsLabel} / ${state.od}×${state.t_nom} mm)`,
+        pad,
+        srcCanvas.height + Math.round(bannerH * 0.42)
+      );
+
+      ctx.fillStyle = isLight ? '#334155' : '#94a3b8';
+      ctx.font = `600 ${fSub}px monospace`;
+      ctx.fillText(
+        `Hedef: ${state.targetAngle.toFixed(2)}° | Makine: ${calc.machineAngleDeg.toFixed(2)}° | R: ${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D) | ${calc.numPulls} Paso | ${calc.stdCriteria.badgeName}`,
+        pad,
+        srcCanvas.height + Math.round(bannerH * 0.78)
+      );
+
+      const badgeW = Math.max(140, Math.round(outCanvas.width * 0.14));
+      const badgeH = Math.round(bannerH * 0.56);
+      const bx = outCanvas.width - badgeW - pad;
+      const by = srcCanvas.height + Math.round((bannerH - badgeH) / 2);
+      ctx.fillStyle = calc.overallPass ? '#10b981' : '#ef4444';
+      ctx.fillRect(bx, by, badgeW, badgeH);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${fTitle}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText(calc.overallPass ? 'KABUL' : 'RET', bx + badgeW / 2, by + Math.round(badgeH * 0.48));
+      ctx.font = `600 ${Math.max(10, fSub - 2)}px monospace`;
+      ctx.fillText(`v${APP_VERSION} • ${dateStr}`, bx + badgeW / 2, by + Math.round(badgeH * 0.82));
+
+      outCanvas.toBlob((blob) => { if (blob) triggerDownload(blob, filename); }, 'image/png');
+      return;
+    }
+  } catch (err) {
+    /* fallback to raw WebGL canvas */
+  }
+
+  srcCanvas.toBlob((blob) => {
+    if (blob) triggerDownload(blob, filename);
   }, 'image/png');
+}
+
+function extractTrianglesFromObject3D(obj, scale = 1000) {
+  const triangles = [];
+  if (!obj || typeof THREE === 'undefined') return triangles;
+  obj.updateMatrixWorld(true);
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+
+  obj.traverse((child) => {
+    if (!child.isMesh || !child.geometry) return;
+    const geom = child.geometry;
+    const pos = geom.attributes && geom.attributes.position;
+    if (!pos) return;
+    const mat = child.matrixWorld;
+    const idx = geom.index;
+
+    const pushTri = (ia, ib, ic) => {
+      va.fromBufferAttribute(pos, ia).applyMatrix4(mat).multiplyScalar(scale);
+      vb.fromBufferAttribute(pos, ib).applyMatrix4(mat).multiplyScalar(scale);
+      vc.fromBufferAttribute(pos, ic).applyMatrix4(mat).multiplyScalar(scale);
+      triangles.push([va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z]);
+    };
+
+    if (idx) {
+      for (let i = 0; i + 2 < idx.count; i += 3) {
+        pushTri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
+      }
+    } else {
+      for (let i = 0; i + 2 < pos.count; i += 3) {
+        pushTri(i, i + 1, i + 2);
+      }
+    }
+  });
+
+  return triangles;
+}
+
+function export3DToSTL() {
+  if (!is3DInitialized || !pipeMesh3D) return;
+  const targets = [pipeMesh3D, pipeInnerMesh3D, ...(pipeCaps3D || [])].filter((m) => m && m.isMesh);
+  const triangles = [];
+  targets.forEach((m) => {
+    triangles.push(...extractTrianglesFromObject3D(m, 1000));
+  });
+  if (triangles.length === 0) return;
+
+  const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const header = `ColdBend Pro v${APP_VERSION} | ${safePipeNo} | OD ${state.od}mm | ${state.targetAngle.toFixed(1)}deg`;
+  const stlBytes = buildBinarySTLFromTriangles(triangles, header);
+  const blob = new Blob([stlBytes], { type: 'application/octet-stream' });
+  triggerDownload(blob, `ColdBend_3D_CAD_${safePipeNo}_${dateStr}.stl`);
 }
 
 function toggle3DAutoRotate() {
@@ -3251,26 +2396,14 @@ function update3DPipe(calc, angleOverrideDeg = null) {
   if (!dom.view3D.classList.contains('active')) return;
   
   // Free GPU buffers of the previous rebuild (slider drags rebuild often)
-  const disposeMesh = (m) => {
-    if (!m) return;
-    scene3D.remove(m);
-    m.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      mats.forEach((mt) => {
-        if (mt && mt.map && mt.map.dispose) mt.map.dispose();
-        if (mt && mt.dispose) mt.dispose();
-      });
-    });
-  };
-  disposeMesh(pipeMesh3D);
-  disposeMesh(pipeInnerMesh3D);
-  disposeMesh(mandrelMesh3D);
-  disposeMesh(seamLine3D);
-  disposeMesh(girthWeldMesh3D);
-  (pipeCaps3D || []).forEach(disposeMesh);
+  disposeObject3D(pipeMesh3D);
+  disposeObject3D(pipeInnerMesh3D);
+  disposeObject3D(mandrelMesh3D);
+  disposeObject3D(seamLine3D);
+  disposeObject3D(girthWeldMesh3D);
+  (pipeCaps3D || []).forEach(disposeObject3D);
   pipeCaps3D = [];
-  (pullMarkers3D || []).forEach(disposeMesh);
+  (pullMarkers3D || []).forEach(disposeObject3D);
   pullMarkers3D = [];
   pipeMesh3D = pipeInnerMesh3D = mandrelMesh3D = seamLine3D = girthWeldMesh3D = null;
   
@@ -4057,21 +3190,13 @@ function buildBendingMachine(pr) {
 
 function removeBendingMachine() {
   if (!machineGroup3D) return;
-  machineGroup3D.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
-    if (o.material) o.material.dispose();
-  });
-  if (scene3D) scene3D.remove(machineGroup3D);
+  disposeObject3D(machineGroup3D);
   machineGroup3D = null;
 }
 
 function removeTreeBendScene() {
   if (!treeBendGroup3D) return;
-  treeBendGroup3D.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
-    if (o.material) o.material.dispose();
-  });
-  if (scene3D) scene3D.remove(treeBendGroup3D);
+  disposeObject3D(treeBendGroup3D);
   treeBendGroup3D = null;
 }
 
@@ -4819,114 +3944,6 @@ function stopBendAnimation(restoreStatic, keepFinal) {
    ASME B31.8 Md. 841.2.3, ASME B31.4 Md. 406.2.1, BOTAŞ 5120 Rev 7
    ========================================================================== */
 
-function calculateAsBuiltEvaluation(calc) {
-  const stdCriteria = (calc && calc.stdCriteria) || getStandardCriteria(state.standard, state.od, state.t_nom, state.seamType);
-  const millTol = (calc && calc.millTol) || stdCriteria.millTol;
-  const targetAngle = state.targetAngle || 0;
-  const t_min_design = calc.t_min_design || 0;
-  const t_min = stdCriteria.enforceMillTolThinning
-    ? Math.max(t_min_design, millTol.tMinMillMm)
-    : t_min_design;
-  const maxAllowOvality = calc.maxAllowOvality || stdCriteria.maxAllowOvality || 2.50;
-  const maxAllowRipple = calc.maxAllowRippleMm || ((stdCriteria.maxAllowRipplePct / 100) * state.od);
-
-  const measAngle = state.asBuilt.measuredAngle;
-  const measWT = state.asBuilt.measuredWT;
-  const measOvality = state.asBuilt.measuredOvality;
-  const measRipple = state.asBuilt.measuredRipple;
-
-  const hasAnyInput = (measAngle !== null && !isNaN(measAngle)) ||
-                      (measWT !== null && !isNaN(measWT)) ||
-                      (measOvality !== null && !isNaN(measOvality)) ||
-                      (measRipple !== null && !isNaN(measRipple) && measRipple > 0);
-
-  let angleDev = null;
-  let angleStatus = 'neutral';
-  if (measAngle !== null && !isNaN(measAngle)) {
-    angleDev = Number(measAngle) - targetAngle;
-    const absDev = Math.abs(angleDev);
-    if (absDev <= 0.20) {
-      angleStatus = 'pass';
-    } else if (absDev <= 0.50) {
-      angleStatus = 'warn';
-    } else {
-      angleStatus = 'fail';
-    }
-  }
-
-  let wtDev = null;
-  let wtStatus = 'neutral';
-  if (measWT !== null && !isNaN(measWT)) {
-    wtDev = Number(measWT) - t_min;
-    wtStatus = Number(measWT) >= t_min ? 'pass' : 'fail';
-  }
-
-  let ovalityDev = null;
-  let ovalityStatus = 'neutral';
-  if (measOvality !== null && !isNaN(measOvality)) {
-    ovalityDev = Number(measOvality) - maxAllowOvality;
-    ovalityStatus = Number(measOvality) <= maxAllowOvality ? 'pass' : 'fail';
-  }
-
-  let rippleDev = null;
-  let rippleStatus = 'neutral';
-  if (hasAnyInput && measRipple !== null && !isNaN(measRipple)) {
-    rippleDev = Number(measRipple) - maxAllowRipple;
-    rippleStatus = Number(measRipple) <= maxAllowRipple ? 'pass' : 'fail';
-  }
-
-  let overallStatus = 'neutral';
-  let verdictLabel = 'ÖLÇÜM GİRİŞİ BEKLENİYOR';
-  let summaryText = `Saha büküm ölçümleri girildiğinde ${stdCriteria.badgeName} tolerans tahkiki otomatik gerçekleşecektir.`;
-
-  if (hasAnyInput) {
-    if (angleStatus === 'fail' || wtStatus === 'fail' || ovalityStatus === 'fail' || rippleStatus === 'fail') {
-      overallStatus = 'fail';
-      verdictLabel = 'AS-BUILT RET (TOLERANS AŞIMI)';
-      const fails = [];
-      if (angleStatus === 'fail') fails.push(`Açı sapması (${angleDev >= 0 ? '+' : ''}${angleDev.toFixed(2)}° > ±0.50°)`);
-      if (wtStatus === 'fail') fails.push(`Cidar yetersiz (${Number(measWT).toFixed(2)} mm < ${t_min.toFixed(2)} mm)`);
-      if (ovalityStatus === 'fail') fails.push(`Ovallik aşımı (%${Number(measOvality).toFixed(2)} > %${maxAllowOvality.toFixed(2)})`);
-      if (rippleStatus === 'fail') fails.push(`Dalgalanma aşımı (${Number(measRipple).toFixed(1)} mm > ${maxAllowRipple.toFixed(1)} mm)`);
-      summaryText = `RET SEBEBİ: ${fails.join(', ')}. Boru montaja sevk edilemez.`;
-    } else if (angleStatus === 'warn') {
-      overallStatus = 'warn';
-      verdictLabel = 'ŞARTLI KABUL (İKAZ)';
-      summaryText = `Açı sapması (${angleDev >= 0 ? '+' : ''}${angleDev.toFixed(2)}°) ±0.20° montaj sınırını aşıyor fakat ±0.50° emniyet aralığında. Saha QC şefi ve hat mühendisi onayı gereklidir.`;
-    } else {
-      overallStatus = 'pass';
-      verdictLabel = 'AS-BUILT KABUL (ONAYLANDI)';
-      summaryText = `Tüm saha fiziksel ölçümleri ${stdCriteria.badgeName} ve teknik şartname tolerans kriterlerini tam olarak sağlamaktadır.`;
-    }
-  }
-
-  return {
-    hasData: hasAnyInput,
-    stdCriteria,
-    millTol,
-    targetAngle,
-    t_min,
-    t_min_design,
-    maxAllowOvality,
-    maxAllowRipple,
-    measAngle,
-    measWT,
-    measOvality,
-    measRipple,
-    angleDev,
-    angleStatus,
-    wtDev,
-    wtStatus,
-    ovalityDev,
-    ovalityStatus,
-    rippleDev,
-    rippleStatus,
-    overallStatus,
-    verdictLabel,
-    summaryText
-  };
-}
-
 function updateAsBuiltUI(calc) {
   if (!calc) calc = runCalculations();
   const evalRes = calculateAsBuiltEvaluation(calc);
@@ -5088,13 +4105,14 @@ function updatePrintableCard(calc) {
   if (dom.prtRmin) dom.prtRmin.textContent = `${tr(calc.r_min_m)} m (${calc.minMult}D ${calc.stdCriteria.shortRef}, ${calc.isRadiusCompliant ? 'UYGUN' : 'UYGUN DEĞİL'})`;
   if (dom.prtThetaTarget) dom.prtThetaTarget.textContent = `${tr(state.targetAngle)}°`;
   if (dom.prtThetaMax) {
+    const netMach = `${tr(calc.theta_max_deg)}° net / ${tr(calc.theta_max_deg * (1 + calc.springbackRatio))}° makine`;
     dom.prtThetaMax.textContent = !calc.isTangentFeasible
-      ? `${tr(calc.theta_max_deg)}° (TEĞET HATASI)`
+      ? `${netMach} (TEĞET HATASI)`
       : !calc.isAngleWithinPipeCapacity
-        ? `${tr(calc.theta_max_deg)}° (AŞIM)`
+        ? `${netMach} (AŞIM)`
         : !calc.isGeometryFeasible
-          ? `${tr(calc.theta_max_deg)}° (YAY YETERSİZ)`
-          : `${tr(calc.theta_max_deg)}° (KAPASİTE DAHİLİ)`;
+          ? `${netMach} (YAY YETERSİZ)`
+          : `${netMach} (KAPASİTE DAHİLİ)`;
   }
   if (dom.prtTangents) {
     const clampNote = calc.isClampingSafe ? 'Sıkma: KABUL' : 'Sıkma: YETERSİZ';
@@ -5152,7 +4170,8 @@ function updatePrintableCard(calc) {
   if (dom.prtPullsHead) {
     dom.prtPullsHead.textContent =
       `5. HİDROLİK BÜKÜM ADIMLARI (PASO / PULL TABLOSU) — ${calc.numPulls} paso` +
-      `${calc.manualPullsUsed ? ' (manuel adet)' : ''}${calc.isCentered ? ' (ortalı)' : ''}`;
+      `${calc.manualPullsUsed ? ' (manuel adet)' : ''}${calc.isCentered ? ' (ortalı)' : ''}` +
+      `${calc.isPullPitchTight ? ' • ⚠ Dar paso (< 150 mm)' : ''}`;
   }
   const prtBody = dom.prtPullsBody;
   if (prtBody) {
@@ -5326,11 +4345,17 @@ function syncRadiusOptions() {
     sel.value = prev;
     if (prev !== 'custom') state.radiusMultiplier = parseFloat(prev);
     if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = prev === 'custom' ? 'block' : 'none';
-  } else {
+  } else if (allowed.length > 0) {
     sel.value = String(allowed[0]);
     state.radiusMultiplier = allowed[0];
     if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
     if (dom.inpCustomRadius) dom.inpCustomRadius.value = allowed[0];
+  } else {
+    const minMult = calculateMinimumBendRadiusMultiplier(state.standard, state.od);
+    sel.value = 'custom';
+    state.radiusMultiplier = Math.max(state.radiusMultiplier || minMult, minMult);
+    if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'block';
+    if (dom.inpCustomRadius) dom.inpCustomRadius.value = state.radiusMultiplier;
   }
 }
 
@@ -5350,36 +4375,18 @@ function debounce(fn, wait) {
 const scheduleUI = debounce(updateUI, 80);
 const scheduleSave = debounce(saveState, 300);
 
-// Central locale-aware float parser: handles both dot ("14.3") and Turkish decimal comma ("14,3")
-function parseLocaleFloat(v, fallback = null) {
-  if (v === null || v === undefined) return fallback;
-  const s = String(v).trim().replace(',', '.');
-  if (s === '') return fallback;
-  const n = parseFloat(s);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-// Central numeric guard: non-finite input falls back, out-of-range input is
-// clamped to the field limits so absurd values (negative wall, zero length)
-// can never flow into the engineering calculations.
-function clampNum(v, min, max, fallback) {
-  const n = parseLocaleFloat(v, NaN);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
 const STATE_STORAGE_KEY = 'coldbend_state_v1';
 
 function saveState() {
+  const data = { ...state };
+  delete data.theme; // theme persists under its own key
+  data.npsSelect = dom.selNPS ? dom.selNPS.value : undefined;
+  data.radiusSelect = dom.selRadiusMultiplier ? dom.selRadiusMultiplier.value : undefined;
+  data.preset = dom.selPreset ? dom.selPreset.value : undefined;
   try {
-    const data = { ...state };
-    delete data.theme; // theme persists under its own key
-    data.npsSelect = dom.selNPS ? dom.selNPS.value : undefined;
-    data.radiusSelect = dom.selRadiusMultiplier ? dom.selRadiusMultiplier.value : undefined;
-    data.preset = dom.selPreset ? dom.selPreset.value : undefined;
-    localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(data));
+    safeStorageSet(STATE_STORAGE_KEY, JSON.stringify(data));
   } catch (err) {
-    /* storage unavailable (private mode, quota) — silently ignore */
+    /* serialization error — ignore */
   }
 }
 
@@ -5387,7 +4394,7 @@ function restoreState(customData = null) {
   let data = customData;
   if (!data) {
     try {
-      data = JSON.parse(localStorage.getItem(STATE_STORAGE_KEY) || 'null');
+      data = JSON.parse(safeStorageGet(STATE_STORAGE_KEY) || 'null');
     } catch (err) {
       data = null;
     }
@@ -5404,6 +4411,16 @@ function restoreState(customData = null) {
   const oneOf = (v, list, fallback) => (list.includes(v) ? v : fallback);
 
   state.standard = oneOf(data.standard, ['ASME_B31_8', 'ASME_B31_4', 'EN_1594', 'CSA_Z662', 'BOTAS_SPEC', 'CUSTOM_SPEC'], state.standard);
+  if (data.customCriteria && typeof data.customCriteria === 'object') {
+    state.customCriteria = {
+      minMult: Math.round(num(data.customCriteria.minMult, state.customCriteria.minMult, 10, 100)),
+      maxAllowOvality: num(data.customCriteria.maxAllowOvality, state.customCriteria.maxAllowOvality, 0.5, 10),
+      maxAllowRipplePct: num(data.customCriteria.maxAllowRipplePct, state.customCriteria.maxAllowRipplePct, 0.1, 5),
+      enforceMillTolThinning: data.customCriteria.enforceMillTolThinning !== undefined
+        ? Boolean(data.customCriteria.enforceMillTolThinning)
+        : state.customCriteria.enforceMillTolThinning
+    };
+  }
   state.od = num(data.od, state.od, 50, 2500);
   state.t_nom = num(data.t_nom, state.t_nom, 3, 60);
   state.ca = num(data.ca, state.ca, 0, 10);
@@ -5454,6 +4471,11 @@ function restoreState(customData = null) {
   // Sync form controls from restored state
   const setVal = (el, v) => { if (el) el.value = v; };
   setVal(dom.selStandard, state.standard);
+  setVal(dom.inpCustomMinMult, state.customCriteria.minMult);
+  setVal(dom.inpCustomMaxOvality, state.customCriteria.maxAllowOvality);
+  setVal(dom.inpCustomMaxRipple, state.customCriteria.maxAllowRipplePct);
+  if (dom.chkCustomMillTol) dom.chkCustomMillTol.checked = state.customCriteria.enforceMillTolThinning;
+  if (dom.groupCustomSpec) dom.groupCustomSpec.style.display = state.standard === 'CUSTOM_SPEC' ? 'block' : 'none';
   setVal(dom.selGrade, String(state.smys));
   if (dom.selGrade && dom.selGrade.selectedIndex >= 0) {
     state.gradeName = dom.selGrade.options[dom.selGrade.selectedIndex].text.split('(')[0].trim();
@@ -5509,6 +4531,11 @@ function restoreState(customData = null) {
     }
   }
 
+  // Sync allowed radius choices for restored standard & OD before applying saved radius
+  const restoredRadius = state.radiusMultiplier;
+  syncRadiusOptions();
+  state.radiusMultiplier = restoredRadius;
+
   // Radius select: prefer saved raw value
   if (dom.selRadiusMultiplier) {
     const savedR = typeof data.radiusSelect === 'string' ? data.radiusSelect : null;
@@ -5520,9 +4547,13 @@ function restoreState(customData = null) {
     } else if (savedR && hasOption(savedR)) {
       dom.selRadiusMultiplier.value = savedR;
       if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
-    } else {
+    } else if (hasOption(String(state.radiusMultiplier))) {
       dom.selRadiusMultiplier.value = String(state.radiusMultiplier);
       if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
+    } else {
+      dom.selRadiusMultiplier.value = 'custom';
+      if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'block';
+      setVal(dom.inpCustomRadius, state.radiusMultiplier);
     }
   }
 
@@ -5553,8 +4584,6 @@ function restoreState(customData = null) {
     setVal(dom.inpAsBuiltRipple, state.asBuilt.measuredRipple !== null ? state.asBuilt.measuredRipple : '0.0');
     setVal(dom.inpAsBuiltInspector, state.asBuilt.inspector || '');
   }
-
-  syncRadiusOptions();
 }
 
 /* ==========================================================================
@@ -5923,6 +4952,32 @@ function setupEventListeners() {
     updateUI();
   });
 
+  if (dom.inpCustomMinMult) {
+    dom.inpCustomMinMult.addEventListener('input', (e) => {
+      state.customCriteria.minMult = Math.round(clampNum(e.target.value, 10, 100, 30));
+      syncRadiusOptions();
+      updateUI();
+    });
+  }
+  if (dom.inpCustomMaxOvality) {
+    dom.inpCustomMaxOvality.addEventListener('input', (e) => {
+      state.customCriteria.maxAllowOvality = clampNum(e.target.value, 0.5, 10, 2.5);
+      updateUI();
+    });
+  }
+  if (dom.inpCustomMaxRipple) {
+    dom.inpCustomMaxRipple.addEventListener('input', (e) => {
+      state.customCriteria.maxAllowRipplePct = clampNum(e.target.value, 0.1, 5, 1.0);
+      updateUI();
+    });
+  }
+  if (dom.chkCustomMillTol) {
+    dom.chkCustomMillTol.addEventListener('change', (e) => {
+      state.customCriteria.enforceMillTolThinning = Boolean(e.target.checked);
+      updateUI();
+    });
+  }
+
   // NPS Diameter change
   dom.selNPS.addEventListener('change', (e) => {
     const val = e.target.value;
@@ -6017,6 +5072,28 @@ function setupEventListeners() {
     }
     updateUI();
   });
+
+  if (dom.btnApplyRecommendedRadius) {
+    dom.btnApplyRecommendedRadius.addEventListener('click', () => {
+      if (!Number.isFinite(lastRecommendedRadiusMult) || lastRecommendedRadiusMult <= 0) return;
+      state.radiusMultiplier = lastRecommendedRadiusMult;
+      syncRadiusOptions();
+      if (dom.selRadiusMultiplier) {
+        const strVal = String(lastRecommendedRadiusMult);
+        const hasOpt = [...dom.selRadiusMultiplier.options].some(o => o.value === strVal);
+        if (hasOpt) {
+          dom.selRadiusMultiplier.value = strVal;
+          if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
+        } else {
+          dom.selRadiusMultiplier.value = 'custom';
+          if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'block';
+          if (dom.inpCustomRadius) dom.inpCustomRadius.value = lastRecommendedRadiusMult;
+        }
+      }
+      updateUI();
+      scheduleSave();
+    });
+  }
 
   if (dom.inpCustomRadius) {
     dom.inpCustomRadius.addEventListener('input', (e) => {
@@ -6334,6 +5411,10 @@ function setupEventListeners() {
     dom.btn3dSnapshot.addEventListener('click', export3DSnapshot);
   }
 
+  if (dom.btn3dExportSTL) {
+    dom.btn3dExportSTL.addEventListener('click', export3DToSTL);
+  }
+
   if (dom.btn3dAutoRotate) {
     dom.btn3dAutoRotate.addEventListener('click', toggle3DAutoRotate);
   }
@@ -6522,6 +5603,12 @@ function setupEventListeners() {
     window.print();
   });
 
+  if (window.coldBendDesktop && typeof window.coldBendDesktop.onTriggerPrint === 'function') {
+    window.coldBendDesktop.onTriggerPrint(() => {
+      if (dom.btnPrintCard) dom.btnPrintCard.click();
+    });
+  }
+
   // Manual edits invalidate the named preset display (preset loads and
   // restores set controls programmatically, which fires no events)
   const markCustomPreset = (e) => {
@@ -6634,9 +5721,77 @@ function setupEventListeners() {
       if (e.target === dom.updateModal) closeUpdateModal();
     });
   }
+
+  // Self-Test Modal wiring
+  if (dom.btnOpenSelfTest) {
+    dom.btnOpenSelfTest.addEventListener('click', openSelfTestModal);
+  }
+  if (dom.btnRunSelfTest) {
+    dom.btnRunSelfTest.addEventListener('click', renderSelfTestResults);
+  }
+  if (dom.btnExportSelfTest) {
+    dom.btnExportSelfTest.addEventListener('click', exportSelfTestReport);
+  }
+  if (dom.btnCloseSelfTestModal) {
+    dom.btnCloseSelfTestModal.addEventListener('click', closeSelfTestModal);
+  }
+  if (dom.btnCloseSelfTestModalX) {
+    dom.btnCloseSelfTestModalX.addEventListener('click', closeSelfTestModal);
+  }
+  if (dom.selfTestModal) {
+    dom.selfTestModal.addEventListener('click', (e) => {
+      if (e.target === dom.selfTestModal) closeSelfTestModal();
+    });
+  }
+
+  // Bend Log Database Modal wiring
+  if (dom.btnOpenBendLog) {
+    dom.btnOpenBendLog.addEventListener('click', openBendLogModal);
+  }
+  if (dom.btnCloseBendLogModal) {
+    dom.btnCloseBendLogModal.addEventListener('click', closeBendLogModal);
+  }
+  if (dom.btnCloseBendLogModalX) {
+    dom.btnCloseBendLogModalX.addEventListener('click', closeBendLogModal);
+  }
+  if (dom.bendLogModal) {
+    dom.bendLogModal.addEventListener('click', (e) => {
+      if (e.target === dom.bendLogModal) closeBendLogModal();
+    });
+  }
+  if (dom.inpBendLogSearch) {
+    dom.inpBendLogSearch.addEventListener('input', renderBendLogTable);
+  }
+  if (dom.selBendLogVerdict) {
+    dom.selBendLogVerdict.addEventListener('change', renderBendLogTable);
+  }
+  if (dom.btnSaveCurrentBend) {
+    dom.btnSaveCurrentBend.addEventListener('click', () => saveCurrentBendToDB(false));
+  }
+  if (dom.btnSaveAsNewBend) {
+    dom.btnSaveAsNewBend.addEventListener('click', () => saveCurrentBendToDB(true));
+  }
+  if (dom.btnExportBendLogCSV) {
+    dom.btnExportBendLogCSV.addEventListener('click', exportBendLogToCSV);
+  }
+  if (dom.btnExportBendLogDB) {
+    dom.btnExportBendLogDB.addEventListener('click', exportBendLogDB);
+  }
+  if (dom.btnImportBendLogDB && dom.fileImportBendLogDB) {
+    dom.btnImportBendLogDB.addEventListener('click', () => {
+      dom.fileImportBendLogDB.value = '';
+      dom.fileImportBendLogDB.click();
+    });
+    dom.fileImportBendLogDB.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) importBendLogDB(e.target.files[0]);
+    });
+  }
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (dom.updateModal && !dom.updateModal.hidden) closeUpdateModal();
+      if (dom.selfTestModal && !dom.selfTestModal.hidden) closeSelfTestModal();
+      if (dom.bendLogModal && !dom.bendLogModal.hidden) closeBendLogModal();
       if (dom.slopeModal && !dom.slopeModal.hidden) closeSlopeModal();
       if (dom.compoundModal && !dom.compoundModal.hidden) closeCompoundModal();
       if (selectedPullIndex !== null) selectPull(null);
@@ -6767,7 +5922,7 @@ function isNewerTag(latestTag, currentTag) {
 
 function readUpdateCache() {
   try {
-    const raw = localStorage.getItem(UPDATE_CACHE_KEY);
+    const raw = safeStorageGet(UPDATE_CACHE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || typeof data.ts !== 'number' || !data.release) return null;
@@ -6778,9 +5933,7 @@ function readUpdateCache() {
 }
 
 function writeUpdateCache(release) {
-  try {
-    localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify({ ts: Date.now(), release }));
-  } catch (err) { /* private mode etc. — cache is best-effort */ }
+  safeStorageSet(UPDATE_CACHE_KEY, JSON.stringify({ ts: Date.now(), release }));
 }
 
 function setUpdatePill(mode, text) {
@@ -6796,6 +5949,251 @@ function openUpdateModal() {
 
 function closeUpdateModal() {
   if (dom.updateModal) dom.updateModal.hidden = true;
+}
+
+let lastSelfTestReport = null;
+
+function renderSelfTestResults() {
+  const report = runSelfTestSuite();
+  lastSelfTestReport = { application: 'ColdBend Pro', version: APP_VERSION, ...report };
+  if (dom.selfTestSummary) {
+    dom.selfTestSummary.className = `selftest-summary ${report.failed === 0 ? 'pass' : 'fail'}`;
+    dom.selfTestSummary.textContent = report.failed === 0
+      ? `TÜM TESTLER GEÇTİ: ${report.passed}/${report.total} doğrulama başarılı (${report.durationMs} ms)`
+      : `DİKKAT: ${report.failed}/${report.total} doğrulama başarısız (${report.durationMs} ms)`;
+  }
+  if (dom.tbodySelfTest) {
+    dom.tbodySelfTest.textContent = '';
+    report.results.forEach((r) => {
+      const tr = document.createElement('tr');
+      const cells = [String(r.id), r.category, r.name, r.expected, r.actual];
+      cells.forEach((val) => {
+        const td = document.createElement('td');
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      const tdStatus = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = `selftest-pill ${r.pass ? 'pass' : 'fail'}`;
+      pill.textContent = r.pass ? 'GEÇTİ' : 'KALDI';
+      tdStatus.appendChild(pill);
+      tr.appendChild(tdStatus);
+      dom.tbodySelfTest.appendChild(tr);
+    });
+  }
+}
+
+function openSelfTestModal() {
+  if (!dom.selfTestModal) return;
+  renderSelfTestResults();
+  dom.selfTestModal.hidden = false;
+}
+
+function closeSelfTestModal() {
+  if (dom.selfTestModal) dom.selfTestModal.hidden = true;
+}
+
+function exportSelfTestReport() {
+  if (!lastSelfTestReport) renderSelfTestResults();
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const blob = new Blob([JSON.stringify(lastSelfTestReport, null, 2)], { type: 'application/json;charset=utf-8;' });
+  triggerDownload(blob, `ColdBend_Dogrulama_Sertifikasi_v${APP_VERSION}_${dateStr}.json`);
+}
+
+let activeBendRecordId = null;
+
+function setBendLogStatus(msg, tone = '') {
+  if (!dom.bendLogStatusBar) return;
+  dom.bendLogStatusBar.className = `bendlog-status${tone ? ' ' + tone : ''}`;
+  dom.bendLogStatusBar.textContent = msg;
+}
+
+async function refreshBendLogCount() {
+  if (!window.ColdBendDB || !dom.bendLogCountBadge) return;
+  try {
+    const rows = await window.ColdBendDB.listBendRecords();
+    dom.bendLogCountBadge.textContent = String(rows.length);
+  } catch (err) {
+    dom.bendLogCountBadge.textContent = '0';
+  }
+}
+
+async function renderBendLogTable() {
+  if (!window.ColdBendDB || !dom.tbodyBendLog) return;
+  const query = dom.inpBendLogSearch ? dom.inpBendLogSearch.value : '';
+  const verdict = dom.selBendLogVerdict ? dom.selBendLogVerdict.value : 'all';
+  try {
+    const rows = await window.ColdBendDB.listBendRecords({ query, verdict });
+    dom.tbodyBendLog.textContent = '';
+
+    if (rows.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 8;
+      td.className = 'bendlog-empty';
+      td.textContent = query || verdict !== 'all'
+        ? 'Filtreye uygun kayıt bulunamadı.'
+        : 'Henüz kayıtlı boru yok. "Kaydet / Güncelle" ile aktif boruyu kaydedebilirsiniz.';
+      tr.appendChild(td);
+      dom.tbodyBendLog.appendChild(tr);
+      return;
+    }
+
+    rows.forEach((rec) => {
+      const tr = document.createElement('tr');
+      if (rec.id === activeBendRecordId) tr.classList.add('bendlog-row-active');
+
+      const projText = rec.lineSection ? `${rec.projectName} (${rec.lineSection})` : (rec.projectName || '-');
+      const pipeText = rec.heatNo ? `${rec.pipeNo || '-'} / ${rec.heatNo}` : (rec.pipeNo || '-');
+      const geomText = `${Math.round(rec.od)}×${Number(rec.t_nom).toFixed(1)} • ${Number(rec.targetAngle).toFixed(1)}° (${rec.radiusMultiplier}D)`;
+      const dateText = rec.updatedAt ? String(rec.updatedAt).slice(0, 16).replace('T', ' ') : '-';
+
+      [projText, rec.chainageKP || '-', pipeText, geomText].forEach((val) => {
+        const td = document.createElement('td');
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+
+      const tdVerdict = document.createElement('td');
+      const vPill = document.createElement('span');
+      vPill.className = `selftest-pill ${rec.overallPass ? 'pass' : 'fail'}`;
+      vPill.textContent = rec.overallPass ? 'KABUL' : 'RET';
+      tdVerdict.appendChild(vPill);
+      tr.appendChild(tdVerdict);
+
+      const tdAb = document.createElement('td');
+      const abLabel = rec.asBuiltStatus === 'pass'
+        ? 'KABUL'
+        : rec.asBuiltStatus === 'warn'
+          ? 'ŞARTLI'
+          : rec.asBuiltStatus === 'fail'
+            ? 'RET'
+            : '—';
+      tdAb.textContent = abLabel;
+      tr.appendChild(tdAb);
+
+      const tdDate = document.createElement('td');
+      tdDate.textContent = dateText;
+      tr.appendChild(tdDate);
+
+      const tdActions = document.createElement('td');
+      tdActions.className = 'bendlog-actions-cell';
+
+      const btnLoad = document.createElement('button');
+      btnLoad.type = 'button';
+      btnLoad.className = 'btn btn-outline bendlog-btn-sm';
+      btnLoad.textContent = 'Yükle';
+      btnLoad.addEventListener('click', () => {
+        if (!rec.state) return;
+        activeBendRecordId = rec.id;
+        restoreState(rec.state);
+        updateUI();
+        scheduleSave();
+        setBendLogStatus(`Kayıt yüklendi: ${rec.pipeNo || rec.chainageKP || rec.projectName}`, 'pass');
+        closeBendLogModal();
+      });
+
+      const btnDel = document.createElement('button');
+      btnDel.type = 'button';
+      btnDel.className = 'btn btn-outline bendlog-btn-sm';
+      btnDel.textContent = 'Sil';
+      btnDel.addEventListener('click', async () => {
+        const ok = window.confirm(`"${rec.pipeNo || rec.projectName}" kaydı yerel veritabanından silinsin mi?`);
+        if (!ok) return;
+        await window.ColdBendDB.deleteBendRecord(rec.id);
+        if (activeBendRecordId === rec.id) activeBendRecordId = null;
+        await refreshBendLogCount();
+        await renderBendLogTable();
+        setBendLogStatus(`Kayıt silindi: ${rec.pipeNo || rec.id}`, '');
+      });
+
+      tdActions.appendChild(btnLoad);
+      tdActions.appendChild(btnDel);
+      tr.appendChild(tdActions);
+      dom.tbodyBendLog.appendChild(tr);
+    });
+  } catch (err) {
+    setBendLogStatus('Kayıtlar okunamadı: ' + (err.message || 'Veritabanı hatası'), 'fail');
+  }
+}
+
+async function openBendLogModal() {
+  if (!dom.bendLogModal) return;
+  dom.bendLogModal.hidden = false;
+  if (window.ColdBendDB) {
+    await window.ColdBendDB.openDB();
+    const backend = window.ColdBendDB.getBackendType() === 'indexeddb' ? 'IndexedDB (Kalıcı)' : 'Bellek İçi (Geçici)';
+    setBendLogStatus(`Depolama motoru: ${backend}${activeBendRecordId ? ' • Aktif kayıt bağlı' : ''}`);
+  }
+  await renderBendLogTable();
+}
+
+function closeBendLogModal() {
+  if (dom.bendLogModal) dom.bendLogModal.hidden = true;
+}
+
+async function saveCurrentBendToDB(asNew = false) {
+  if (!window.ColdBendDB) return;
+  try {
+    const calc = runCalculations();
+    const asBuiltEval = calculateAsBuiltEvaluation(calc);
+    const targetId = asNew ? null : activeBendRecordId;
+    const rec = window.ColdBendDB.buildRecordFromState(state, calc, asBuiltEval, targetId);
+    const saved = await window.ColdBendDB.saveBendRecord(rec);
+    activeBendRecordId = saved.id;
+    await refreshBendLogCount();
+    await renderBendLogTable();
+    setBendLogStatus(
+      `${targetId ? 'Kayıt güncellendi' : 'Yeni kayıt eklendi'}: ${saved.pipeNo || '-'} (${saved.chainageKP || '-'})`,
+      'pass'
+    );
+  } catch (err) {
+    setBendLogStatus('Kaydetme hatası: ' + (err.message || 'Bilinmeyen hata'), 'fail');
+  }
+}
+
+async function exportBendLogToCSV() {
+  if (!window.ColdBendDB) return;
+  const query = dom.inpBendLogSearch ? dom.inpBendLogSearch.value : '';
+  const verdict = dom.selBendLogVerdict ? dom.selBendLogVerdict.value : 'all';
+  const rows = await window.ColdBendDB.listBendRecords({ query, verdict });
+  if (rows.length === 0) {
+    setBendLogStatus('Dışa aktarılacak kayıt bulunamadı.', 'fail');
+    return;
+  }
+  const csv = window.ColdBendDB.buildBendLogCSV(rows, csvCell);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, `ColdBend_Proje_Defteri_${dateStr}.csv`);
+  setBendLogStatus(`${rows.length} kayıt Excel CSV olarak dışa aktarıldı.`, 'pass');
+}
+
+async function exportBendLogDB() {
+  if (!window.ColdBendDB) return;
+  const rows = await window.ColdBendDB.listBendRecords();
+  const payload = window.ColdBendDB.exportDatabasePayload(rows, APP_VERSION);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+  triggerDownload(blob, `ColdBend_Veritabani_Yedek_${dateStr}.json`);
+  setBendLogStatus(`${rows.length} kayıtlık veritabanı yedeği indirildi.`, 'pass');
+}
+
+function importBendLogDB(file) {
+  if (!file || !window.ColdBendDB) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      const records = window.ColdBendDB.parseDatabasePayload(parsed);
+      const res = await window.ColdBendDB.importRecordsBulk(records);
+      await refreshBendLogCount();
+      await renderBendLogTable();
+      setBendLogStatus(`${res.imported} kayıt içe aktarıldı (${res.skipped} atlandı).`, 'pass');
+    } catch (err) {
+      setBendLogStatus('Yedek yükleme hatası: ' + (err.message || 'Geçersiz JSON'), 'fail');
+    }
+  };
+  reader.readAsText(file);
 }
 
 function escapeHtml(str) {
@@ -7011,6 +6409,7 @@ window.addEventListener('DOMContentLoaded', () => {
   syncRadiusOptions();
   updateUI();
   syncVersionBadge();
+  refreshBendLogCount();
   setUpdatePill('idle', 'v' + APP_VERSION);
   checkForUpdates(false); // silent daily auto-check; never blocks boot
 });

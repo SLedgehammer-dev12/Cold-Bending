@@ -60,6 +60,8 @@
         <span class="update-btn-label">Güncellemeler:</span>
         <span id="updatePill" data-state="idle">v2.6.3</span>
       </button>
+      <button class="btn btn-outline" id="btnOpenSelfTest" title="ASME / API 5L Otomatik Doğrulama Testleri">🧪 Doğrulama</button>
+      <button class="btn btn-outline" id="btnOpenBendLog" title="Yerel Proje & Büküm Kayıt Defteri (IndexedDB)">📂 Proje Defteri <span class="badge-mini" id="bendLogCountBadge">0</span></button>
       <button class="btn btn-outline" id="btnToggleTheme" title="Açık / Koyu Tema Değiştir">
         <span id="themeIcon">☀️</span>
         <span id="themeLabel">Açık Tema</span>
@@ -110,6 +112,30 @@
           <option value="BOTAS_SPEC">İşveren Boru Büküm Şartnamesi (BOTAŞ Sıkı)</option>
           <option value="CUSTOM_SPEC">Özel / Kullanıcı Tanımlı Kriter</option>
         </select>
+      </div>
+
+      <!-- Custom Standard Acceptance Criteria -->
+      <div class="custom-spec-panel" id="groupCustomSpec" style="display: none;">
+        <div class="custom-spec-title">Özel Şartname Limitleri</div>
+        <div class="custom-spec-grid">
+          <div class="form-group">
+            <label for="inpCustomMinMult" class="field-label">Min. R Çarpanı (D)</label>
+            <input type="number" id="inpCustomMinMult" class="form-input" value="30" min="10" max="100" step="1">
+          </div>
+          <div class="form-group">
+            <label for="inpCustomMaxOvality" class="field-label">Maks. Ovalite (%)</label>
+            <input type="number" id="inpCustomMaxOvality" class="form-input" value="2.5" min="0.5" max="10" step="0.1">
+          </div>
+          <div class="form-group">
+            <label for="inpCustomMaxRipple" class="field-label">Maks. Ripple (%D)</label>
+            <input type="number" id="inpCustomMaxRipple" class="form-input" value="1.0" min="0.1" max="5" step="0.1">
+          </div>
+        </div>
+        <label class="checkbox-container custom-spec-check">
+          <input type="checkbox" id="chkCustomMillTol">
+          <span class="checkmark"></span>
+          <span class="checkbox-label">API 5L Üretim Toleransı (Δt_mill) Zorunlu</span>
+        </label>
       </div>
 
       <div class="panel-section-title">
@@ -312,6 +338,16 @@
       <div class="form-group" id="groupCustomRadius" style="display:none;">
         <label for="inpCustomRadius" class="field-label">Özel Yarıçap Çarpanı (k, R = k × D) [5 – 100 D]</label>
         <input type="number" id="inpCustomRadius" class="form-input" value="40" min="5" max="100" step="1">
+      </div>
+
+      <!-- Bend Radius Guidance & Recommendation Card -->
+      <div class="radius-advisor-box pass" id="radiusAdvisorBox">
+        <div class="radius-advisor-head">
+          <span class="badge-mini pass" id="badgeRadiusAdvisor">OPTİMAL SEÇİM</span>
+          <span class="radius-advisor-range" id="txtRadiusRange">Aralık: 40D – 52.6D</span>
+        </div>
+        <div class="radius-advisor-msg" id="txtRadiusAdvisorMsg">Seçilen yarıçap güvenli çalışma aralığındadır.</div>
+        <button type="button" class="btn-xs-link radius-apply-btn" id="btnApplyRecommendedRadius" style="display:none;">✓ Öneriyi Uygula</button>
       </div>
 
       <!-- Manual Pull Count Override -->
@@ -834,7 +870,8 @@
               </div>
               <button class="btn-3d-control" id="btn3dResetCam" title="Kamera Açısını Sıfırla">Merkeze Al</button>
               <button class="btn-3d-control" id="btn3dFullscreen" title="3D Tam Ekran Modu (F / Çift Tık)">⛶ Tam Ekran</button>
-              <button class="btn-3d-control" id="btn3dSnapshot" title="3D Sahneyi PNG Olarak Kaydet (P)">📷 Resim Kaydet</button>
+              <button class="btn-3d-control" id="btn3dSnapshot" title="3D Sahneyi Antetli PNG Olarak Kaydet (P)">📷 Resim Kaydet</button>
+              <button class="btn-3d-control" id="btn3dExportSTL" title="3D Boru Modelini Binary STL (1:1 mm CAD) Olarak İndir">📐 3D STL Kaydet</button>
               <button class="btn-3d-control" id="btn3dAutoRotate" title="3D Sahneyi 360° Otomatik Döndür (R)" aria-pressed="false">🔄 360° Döndür</button>
               <button class="btn-3d-control" id="btn3dToggleMandrel" title="İç Mandreli Göster/Gizle" aria-pressed="true">Mandrel: Açık</button>
               <button class="btn-3d-control" id="btn3dToggleSeam" title="Kaynak Dikişini Vurgula" aria-pressed="true">Kaynak Dikişi: Açık</button>
@@ -1657,6 +1694,99 @@
     </div>
   </div>
 
+  <!-- AUTOMATED SELF-TEST / QC VERIFICATION MODAL -->
+  <div class="modal-backdrop" id="selfTestModal" hidden>
+    <div class="modal-card modal-selftest-card" role="dialog" aria-modal="true" aria-labelledby="selfTestModalTitle">
+      <div class="modal-header-flex">
+        <h2 id="selfTestModalTitle">ASME / API 5L Otomatik Motor Doğrulama Testleri</h2>
+        <button type="button" class="btn-close-modal" id="btnCloseSelfTestModalX" aria-label="Kapat">&times;</button>
+      </div>
+      <p class="modal-subtitle">
+        Hesap ve standart motoru üzerindeki referans doğrulama vakaları canlı olarak çalıştırılır.
+      </p>
+
+      <div class="selftest-summary" id="selfTestSummary">Test çalıştırılmadı.</div>
+
+      <div class="selftest-table-wrap">
+        <table class="selftest-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Kategori</th>
+              <th>Doğrulama Vakası</th>
+              <th>Beklenen</th>
+              <th>Hesaplanan</th>
+              <th>Durum</th>
+            </tr>
+          </thead>
+          <tbody id="tbodySelfTest"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btnRunSelfTest">▶ Tekrar Çalıştır</button>
+        <button type="button" class="btn btn-outline" id="btnExportSelfTest">⬇ Sertifika İndir (JSON)</button>
+        <button type="button" class="btn btn-primary" id="btnCloseSelfTestModal">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOCAL PROJECT & BEND LOG DATABASE MODAL -->
+  <div class="modal-backdrop" id="bendLogModal" hidden>
+    <div class="modal-card modal-bendlog-card" role="dialog" aria-modal="true" aria-labelledby="bendLogModalTitle">
+      <div class="modal-header-flex">
+        <h2 id="bendLogModalTitle">Proje & Büküm Kayıt Defteri (Yerel Veritabanı)</h2>
+        <button type="button" class="btn-close-modal" id="btnCloseBendLogModalX" aria-label="Kapat">&times;</button>
+      </div>
+      <p class="modal-subtitle">
+        Boru kayıtlarını KP, Boru No ve As-Built QC ölçümleriyle tarayıcı/uygulama içi yerel veritabanında saklayın, arayın ve toplu Excel CSV raporu alın.
+      </p>
+
+      <div class="bendlog-status" id="bendLogStatusBar">Yerel veritabanı hazır.</div>
+
+      <div class="bendlog-toolbar">
+        <input type="search" id="inpBendLogSearch" class="form-input bendlog-search" placeholder="Proje, KP, Boru No veya Heat No ara…">
+        <select id="selBendLogVerdict" class="form-select bendlog-verdict-filter" aria-label="Hüküm Filtresi">
+          <option value="all">Tüm Hükümler</option>
+          <option value="pass">Sadece KABUL</option>
+          <option value="fail">Sadece RET</option>
+        </select>
+        <button type="button" class="btn btn-primary" id="btnSaveCurrentBend">💾 Kaydet / Güncelle</button>
+        <button type="button" class="btn btn-outline" id="btnSaveAsNewBend">+ Yeni Kayıt</button>
+      </div>
+
+      <div class="selftest-table-wrap bendlog-table-wrap">
+        <table class="selftest-table bendlog-table">
+          <thead>
+            <tr>
+              <th>Proje / Hat</th>
+              <th>KP</th>
+              <th>Boru / Heat No</th>
+              <th>Geometri</th>
+              <th>Hüküm</th>
+              <th>As-Built</th>
+              <th>Güncelleme</th>
+              <th>İşlem</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyBendLog"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions bendlog-footer-actions">
+        <div class="bendlog-footer-left">
+          <button type="button" class="btn btn-outline" id="btnExportBendLogCSV">📊 Toplu CSV</button>
+          <button type="button" class="btn btn-outline" id="btnExportBendLogDB">⬇ DB Yedekle</button>
+          <button type="button" class="btn btn-outline" id="btnImportBendLogDB">⬆ DB Yükle</button>
+          <input type="file" id="fileImportBendLogDB" accept=".json,application/json" hidden>
+        </div>
+        <button type="button" class="btn btn-primary" id="btnCloseBendLogModal">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="db.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

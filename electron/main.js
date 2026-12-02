@@ -74,7 +74,9 @@ function buildMenu() {
           label: 'İmalat Kartı Yazdır / PDF',
           accelerator: 'CmdOrCtrl+P',
           click: () => {
-            if (mainWindow) mainWindow.webContents.print({ printBackground: true });
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('coldbend:trigger-print');
+            }
           }
         },
         { type: 'separator' },

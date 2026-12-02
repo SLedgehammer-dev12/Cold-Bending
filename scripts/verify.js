@@ -16,10 +16,22 @@ let failures = 0;
 const fail = (msg) => { failures += 1; console.error('  ✗ ' + msg); };
 const ok = (msg) => console.log('  ✓ ' + msg);
 
+const engineJs = read('engine.js');
 const appJs = read('app.js');
+const combinedCode = engineJs + '\n' + appJs;
 const html = read('index.html');
 const preload = read('electron/preload.js');
 const pkg = JSON.parse(read('package.json'));
+
+// 0. Node.js motor yükleme kontrolü
+try {
+  const engine = require('../engine.js');
+  if (!engine || typeof engine.runCalculations !== 'function') {
+    fail('engine.js beklenen API ile yüklenemedi');
+  }
+} catch (err) {
+  fail('engine.js Node.js altında yüklenemedi: ' + err.message);
+}
 
 // 1. Çekirdek formül imzaları (boşluklara duyarsız karşılaştırma)
 console.log('[1/3] Çekirdek formül imzaları:');
@@ -27,12 +39,12 @@ const norm = (s) => s.replace(/\s+/g, '');
 const formulas = [
   ['incelme', 't_nom*(D/(2*R_mm+D))'],
   ['kalınlaşma', 't_nom*(D/(2*R_mm-D))'],
-  ['geri-yaylanma', '(3.5*S_mpa*r_bend_m)/(E_modulus*odM)*0.055'],
+  ['geri-yaylanma', '(8/Math.PI)*(S_mpa/E_modulus)*(r_bend_m/odM)'],
   ['ovallik-mandrel', '*0.32'],
   ['fiber-gerilme', 'E_MOD*epsMax'],
 ];
 for (const [name, sig] of formulas) {
-  if (norm(appJs).includes(norm(sig))) ok(name);
+  if (norm(combinedCode).includes(norm(sig))) ok(name);
   else fail(`formül imzası bulunamadı: ${name} (${sig})`);
 }
 

@@ -36,15 +36,15 @@ jobs:
       - name: Bağımlılıkları kur
         run: npm ci --no-audit --no-fund
 
-      - name: Hesap motoru sözdizimi kontrolü
-        run: npm run check
+      - name: Hesap motoru sözdizimi ve test kontrolü
+        run: npm run check && npm test
 
       - name: Web paketini hazırla (.zip)
         run: |
           REF="${{ github.ref_name }}"
           [ -z "$REF" ] || [ "$REF" = "main" ] && REF="v$(node -p "require('./package.json').version")"
           echo "Paket versiyonu: $REF"
-          zip -r "ColdBend-Pro-Web-${REF}.zip" index.html app.js style.css lib/ RELEASE_NOTES_${REF}.md
+          zip -r "ColdBend-Pro-Web-${REF}.zip" index.html engine.js db.js app.js style.css lib/ RELEASE_NOTES_${REF}.md
           ls -la *.zip
 
       - name: Artifact yükle (web)
