@@ -124,16 +124,17 @@ app.whenReady().then(async () => {
   await runStep('2. Açık / Koyu tema geçişi DOM sınıflarını ve etiketi günceller', async () => {
     const res = await evalPage(`(() => {
       const btn = document.getElementById('btnToggleTheme');
+      const wasLight = document.body.classList.contains('light-theme');
       btn.click();
-      const lightAdded = document.body.classList.contains('light-theme');
-      const lblLight = document.getElementById('themeLabel')?.textContent || '';
+      const firstIsLight = document.body.classList.contains('light-theme');
+      const lblAfterFirst = document.getElementById('themeLabel')?.textContent || '';
       btn.click();
-      const lightRemoved = !document.body.classList.contains('light-theme');
-      return { lightAdded, lblLight, lightRemoved };
+      const secondIsLight = document.body.classList.contains('light-theme');
+      return { wasLight, firstIsLight, lblAfterFirst, secondIsLight };
     })()`);
-    assert.strictEqual(res.lightAdded, true);
-    assert.ok(res.lblLight.includes('Koyu Tema'));
-    assert.strictEqual(res.lightRemoved, true);
+    assert.strictEqual(res.firstIsLight, !res.wasLight);
+    assert.ok(res.lblAfterFirst.includes(res.firstIsLight ? 'Koyu Tema' : 'Açık Tema'));
+    assert.strictEqual(res.secondIsLight, res.wasLight);
   });
 
   await runStep('3. Hedef açı değişimi KPI, Hüküm, Yarıçap Önerisi, Paso Tablosu ve 2D SVG ile senkronize olur', async () => {
@@ -430,7 +431,8 @@ app.whenReady().then(async () => {
         is3DInitialized,
         hasOuterPipe: Boolean(pipeMesh3D),
         innerFlip: Boolean(pipeInnerMesh3D && pipeInnerMesh3D.userData.stlFlipWinding),
-        capCount: Array.isArray(pipeCaps3D) ? pipeCaps3D.filter(m => m && m.isMesh).length : 0,
+        capCount: Array.isArray(pipeCaps3D) ? pipeCaps3D.filter(m => m && m.isMesh && !(m.userData && m.userData.excludeFromSTL)).length : 0,
+        decorExcludedCount: Array.isArray(pipeCaps3D) ? pipeCaps3D.filter(m => m && m.userData && m.userData.excludeFromSTL).length : 0,
         capStartFlip: Boolean(pipeCaps3D && pipeCaps3D[0] && pipeCaps3D[0].userData.stlFlipWinding),
         stlByteLength: stlBuf.byteLength,
         triCount,
@@ -442,6 +444,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(res.hasOuterPipe, true);
     assert.strictEqual(res.innerFlip, true);
     assert.strictEqual(res.capCount, 2);
+    assert.ok(res.decorExcludedCount >= 4, '3D kaynak ağzı/PC/PT dekoratif elemanlar STL dışında tutulmalı');
     assert.strictEqual(res.capStartFlip, true);
     assert.ok(res.triCount > 500, `STL üçgen sayısı çok düşük: ${res.triCount}`);
     assert.strictEqual(res.stlByteLength, 84 + 50 * res.triCount);
@@ -491,7 +494,70 @@ app.whenReady().then(async () => {
     assert.ok(pdfBuf.length > 10000, `PDF boyutu beklenenden küçük: ${pdfBuf.length}`);
   });
 
-  await runStep('12. Tüm E2E akışı boyunca sıfır JS/konsol çalışma zamanı hatası oluştu', async () => {
+  await runStep('12. Makine & Takım Danışmanı kaplama astarı ve mevcut makine kıyaslamasını canlı günceller', async () => {
+    const res = await evalPage(`(() => {
+      const selCoat = document.getElementById('selCoatingType');
+      const selSite = document.getElementById('selSiteMachine');
+
+      selCoat.value = 'bare';
+      selCoat.dispatchEvent(new Event('change', { bubbles: true }));
+      const bareDie = document.getElementById('txtEquipDieLiner')?.textContent || '';
+
+      selCoat.value = '3lpe';
+      selCoat.dispatchEvent(new Event('change', { bubbles: true }));
+      const peDie = document.getElementById('txtEquipDieLiner')?.textContent || '';
+
+      selSite.value = 'pb_6_20';
+      selSite.dispatchEvent(new Event('change', { bubbles: true }));
+      const mismatchBadge = document.getElementById('badgeEquipAdvisor')?.textContent || '';
+
+      selSite.value = 'auto';
+      selSite.dispatchEvent(new Event('change', { bubbles: true }));
+      const autoBadge = document.getElementById('badgeEquipAdvisor')?.textContent || '';
+      const prtEquip = document.getElementById('prtEquipmentSummary')?.textContent || '';
+
+      return { bareDie, peDie, mismatchBadge, autoBadge, prtEquip };
+    })()`);
+    assert.ok(res.bareDie.includes('Standart çelik'));
+    assert.ok(res.peDie.includes('Poliüretan'));
+    assert.strictEqual(res.mismatchBadge, 'ÇAP UYUMSUZ');
+    assert.strictEqual(res.autoBadge, 'UYGUN');
+    assert.ok(res.prtEquip.includes('Mandrel:') && res.prtEquip.includes('Sideboom'));
+  });
+
+  await runStep('13. Gizli Ağaçta Büküm Easter Egg sahnesi (lastik takoz, tabela, konuşma balonu, egzoz) yüklenir ve temiz çıkar', async () => {
+    const res = await evalPage(`(() => {
+      document.getElementById('tab3D').click();
+      enterTreeBendMode();
+      const entered = Boolean(state.isTreeBendMode && treeBendGroup3D && treeBendGroup3D.userData);
+      const ud = treeBendGroup3D.userData;
+      const hasTire = Boolean(ud.tireBumper);
+      const hasSign = Boolean(ud.siteSignGroup);
+      const hasBubbles = Boolean(ud.workerSpeech && ud.inspSpeech);
+      const puffCount = Array.isArray(ud.exhaustPuffs) ? ud.exhaustPuffs.length : 0;
+
+      renderAnimStep(1);
+      const bubbleMid = ud.workerSpeech?.userData?.lastKey || '';
+
+      renderAnimStep(runCalculations().numPulls);
+      const bubbleDone = ud.workerSpeech?.userData?.lastKey || '';
+      tick3DAmbientEffects(1.25);
+
+      exitTreeBendMode();
+      const exitedClean = !state.isTreeBendMode && treeBendGroup3D === null;
+      return { entered, hasTire, hasSign, hasBubbles, puffCount, bubbleMid, bubbleDone, exitedClean };
+    })()`);
+    assert.strictEqual(res.entered, true);
+    assert.strictEqual(res.hasTire, true);
+    assert.strictEqual(res.hasSign, true);
+    assert.strictEqual(res.hasBubbles, true);
+    assert.strictEqual(res.puffCount, 6);
+    assert.notStrictEqual(res.bubbleMid, res.bubbleDone);
+    assert.ok(res.bubbleDone.includes('Tamamdır usta'));
+    assert.strictEqual(res.exitedClean, true);
+  });
+
+  await runStep('14. Tüm E2E akışı boyunca sıfır JS/konsol çalışma zamanı hatası oluştu', async () => {
     const pageErrors = await evalPage('window.__e2ePageErrors');
     assert.deepStrictEqual(pageErrors, []);
     assert.deepStrictEqual(appConsoleErrors, []);

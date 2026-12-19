@@ -55,6 +55,8 @@ const state = {
   designFactor: 0.72,    // Class 1 / ASME
   designTemp: 20.0,      // Design Operating Temperature in Celsius (-20 to +250 °C)
   useMandrel: true,      // Internal hydraulic mandrel active
+  coatingType: '3lpe',   // 3lpe | fbe | bare
+  siteMachineId: 'auto', // auto | catalog id
   girthWeldInBend: false,// Circumferential weld in bend section (Md. 841.2.3-a-5)
   girthWeldDist: 6.0,    // Distance of girth weld from front of pipe in meters
   showDimensions: true,  // Toggle dimension labels in 2D
@@ -124,6 +126,7 @@ const dom = {
   // Seam & Clock Position
   selSeamType: document.getElementById('selSeamType'),
   selClockPos: document.getElementById('selClockPos'),
+  selCoatingType: document.getElementById('selCoatingType'),
   groupCustomSeamAngle: document.getElementById('groupCustomSeamAngle'),
   inpSeamAngle: document.getElementById('inpSeamAngle'),
   clockSafetyBox: document.getElementById('clockSafetyBox'),
@@ -266,6 +269,14 @@ const dom = {
   matValRamForceKn: document.getElementById('matValRamForceKn'),
   matValMachineClass: document.getElementById('matValMachineClass'),
   matValMachineStatus: document.getElementById('matValMachineStatus'),
+  selSiteMachine: document.getElementById('selSiteMachine'),
+  equipmentAdvisorBox: document.getElementById('equipmentAdvisorBox'),
+  badgeEquipAdvisor: document.getElementById('badgeEquipAdvisor'),
+  txtEquipPressure: document.getElementById('txtEquipPressure'),
+  txtEquipAdvisorMsg: document.getElementById('txtEquipAdvisorMsg'),
+  txtEquipDieLiner: document.getElementById('txtEquipDieLiner'),
+  txtEquipMandrel: document.getElementById('txtEquipMandrel'),
+  txtEquipSideboom: document.getElementById('txtEquipSideboom'),
   
   // Pulls Table
   tbodyPulls: document.getElementById('tbodyPulls'),
@@ -413,6 +424,7 @@ const dom = {
   prtCombinedStress: document.getElementById('prtCombinedStress'),
   prtBendingForce: document.getElementById('prtBendingForce'),
   prtMachineClass: document.getElementById('prtMachineClass'),
+  prtEquipmentSummary: document.getElementById('prtEquipmentSummary'),
   prtPullsBody: document.getElementById('prtPullsBody'),
   prtPullsHead: document.getElementById('prtPullsHead'),
 
@@ -526,6 +538,7 @@ const {
   getPipeMillWallTolerance,
   getTemperatureDeratingFactor,
   getBendingMachineClass,
+  recommendBendingEquipment,
   parseColdBendJSON,
   runSelfTestSuite,
   buildBinarySTLFromTriangles,
@@ -799,19 +812,38 @@ function updateUI() {
     }
   }
 
-  // Matrix Card 6: Bending Machine Ram Force & Plastic Moment
+  // Matrix Card 6: Bending Machine Ram Force, Plastic Moment & Seviye B Equipment Advisor
   if (dom.matValPlasticSectionMod) {
+    const equip = recommendBendingEquipment(state, calc);
     const zpExp = (calc.Z_p_mm3 / 1e6).toFixed(2);
     dom.matValPlasticSectionMod.textContent = `${zpExp} × 10⁶ mm³`;
-    dom.matValPlasticMoment.textContent = `${Math.round(calc.plasticMomentKnm).toLocaleString('tr-TR')} kNm`;
-    dom.matValRamForceKn.textContent = `${Math.round(calc.ramForceKn).toLocaleString('tr-TR')} kN (~${Math.round(calc.ramForceTon).toLocaleString('tr-TR')} Ton)`;
-    dom.matValMachineClass.textContent = calc.machineClass.modelName;
-    dom.matValMachineStatus.textContent = calc.machineClass.statusText;
-    dom.matValMachineStatus.className = calc.machineClass.isSufficient ? 'text-success' : 'text-danger';
+    dom.matValPlasticMoment.textContent = `${Math.round(calc.plasticMomentKnm).toLocaleString('tr-TR')} kNm (Saha: ~${Math.round(equip.fieldDesignMomentKnm).toLocaleString('tr-TR')} kNm)`;
+    dom.matValRamForceKn.textContent = `${Math.round(calc.ramForceKn).toLocaleString('tr-TR')} kN (~${Math.round(calc.ramForceTon).toLocaleString('tr-TR')} t) | Saha: ~${Math.round(equip.fieldDesignRamTon).toLocaleString('tr-TR')} t`;
+    dom.matValMachineClass.textContent = equip.recommended.modelName;
+    dom.matValMachineStatus.textContent = `${equip.siteCheck.badge} — Saha %${equip.siteCheck.fieldUtilPct} (~${equip.siteCheck.estimatedHydraulicBar} bar)`;
+    dom.matValMachineStatus.className = equip.siteCheck.status === 'pass'
+      ? 'text-success'
+      : (equip.siteCheck.status === 'warn' ? 'text-warning' : 'text-danger');
     if (dom.badgeMachineForceMatrix) {
-      dom.badgeMachineForceMatrix.textContent = calc.machineClass.isSufficient ? 'UYGUN' : 'AŞIM';
-      dom.badgeMachineForceMatrix.className = `badge-pill ${calc.machineClass.isSufficient ? 'pass' : 'fail'}`;
+      dom.badgeMachineForceMatrix.textContent = equip.siteCheck.badge;
+      dom.badgeMachineForceMatrix.className = `badge-pill ${equip.siteCheck.status}`;
     }
+    if (dom.equipmentAdvisorBox) {
+      dom.equipmentAdvisorBox.className = `equip-advisor-box ${equip.siteCheck.status}`;
+    }
+    if (dom.badgeEquipAdvisor) {
+      dom.badgeEquipAdvisor.className = `badge-mini ${equip.siteCheck.status}`;
+      dom.badgeEquipAdvisor.textContent = equip.siteCheck.badge;
+    }
+    if (dom.txtEquipPressure) {
+      dom.txtEquipPressure.textContent = `${equip.siteCheck.modelName} · ~${equip.siteCheck.estimatedHydraulicBar} bar (%${equip.siteCheck.fieldUtilPct} saha yükü)`;
+    }
+    if (dom.txtEquipAdvisorMsg) {
+      dom.txtEquipAdvisorMsg.textContent = equip.siteCheck.explanation;
+    }
+    if (dom.txtEquipDieLiner) dom.txtEquipDieLiner.textContent = equip.tooling.dieLiner;
+    if (dom.txtEquipMandrel) dom.txtEquipMandrel.textContent = equip.tooling.mandrelText;
+    if (dom.txtEquipSideboom) dom.txtEquipSideboom.textContent = equip.tooling.sideboomText;
   }
 
   // Girth Weld Group & Dynamic Status
@@ -1083,8 +1115,10 @@ function exportPullsToCSV(calc) {
   rows.push(csvRow(['Ovalleşme', `%${calc.estimatedOvality.toFixed(2)} (Limit: ≤ ${calc.maxAllowOvality.toFixed(2)}%)`, '', 'Ondülasyon (Ripple)', `${calc.estimatedRippleMm.toFixed(2)} mm (Limit: ≤ ${calc.maxAllowRippleMm.toFixed(2)} mm / %${calc.stdCriteria.maxAllowRipplePct.toFixed(1)} D)`, '', '', '']));
   rows.push(csvRow(['Birim Çap Başına Açı', `${calc.actualDeflectionRatePerOD.toFixed(2)}°/D (Limit: ≤ ${calc.asmeMethod2Limit.toFixed(2)}°/D)`, '', 'Alın Kaynağı', calc.girthWeldBadge || 'YOK', '', '', '']));
   rows.push(csvRow(['Bileşik Gerilme (Von Mises)', `${calc.vonMisesStressMpa.toFixed(1)} MPa (Limit: ≤ ${calc.allowableCombinedStressMpa.toFixed(1)} MPa)`, '', 'Gerilme Kullanım Oranı', `%${calc.combinedStressRatioPercent.toFixed(1)} (${calc.isCombinedStressCompliant ? 'KABUL' : 'RET'})`, '', '', '']));
-  rows.push(csvRow(['Plastik Moment (Mp)', `${calc.plasticMomentKnm.toFixed(1)} kNm`, '', 'Tahmini Ram Kuvveti (Fram)', `${calc.ramForceKn.toFixed(0)} kN (~${calc.ramForceTon.toFixed(1)} Ton)`, '', '', '']));
-  rows.push(csvRow(['Önerilen Büküm Makinesi', `${calc.machineClass.modelName} (%${calc.machineClass.utilPercent} Kullanım - ${calc.machineClass.isSufficient ? 'KABUL' : 'RET'})`, '', 'Kalıp Mesnet Açıklığı', `${calc.dieSupportSpanM.toFixed(2)} m (~2.5D)`, '', '', '']));
+  const equipCsv = recommendBendingEquipment(state, calc);
+  rows.push(csvRow(['Plastik Moment (Mp)', `${calc.plasticMomentKnm.toFixed(1)} kNm (Saha Tasarım: ${equipCsv.fieldDesignMomentKnm.toFixed(1)} kNm)`, '', 'Tahmini Ram Kuvveti (Fram)', `${calc.ramForceKn.toFixed(0)} kN (~${calc.ramForceTon.toFixed(1)} t) | Saha: ~${equipCsv.fieldDesignRamTon.toFixed(1)} t`, '', '', '']));
+  rows.push(csvRow(['Önerilen Büküm Makinesi', `${equipCsv.recommended.modelName} (%${equipCsv.recommended.fieldUtilPct} Saha Kullanımı)`, '', 'Şantiye Kıyaslama / Kalıp', `${equipCsv.siteCheck.modelName}: ${equipCsv.siteCheck.badge} (~${equipCsv.siteCheck.estimatedHydraulicBar} bar)`, '', '', '']));
+  rows.push(csvRow(['Kalıp Astarı & Mandrel', `${equipCsv.tooling.dieLiner} | ${equipCsv.tooling.mandrelText}`, '', 'Sideboom & Nakliye', equipCsv.tooling.sideboomText, '', '', '']));
   rows.push(csvRow(['GENEL HÜKÜM', calc.overallPass ? 'UYGUN (KABUL)' : 'RET (KUSURLU)', '', '', '', '', '', '']));
   rows.push('');
   // Pulls Table Header
@@ -1173,6 +1207,7 @@ function exportPullsToJSON(calc) {
       designPressure_bar: state.designPressure,
       designFactor: state.designFactor,
       designTemperature_C: state.designTemp,
+      coatingType: state.coatingType,
       temperatureDeratingFactor_T: Number(calc.T_temp.toFixed(3)),
       effectiveSMYS_mpa: Number((state.smys * calc.T_temp).toFixed(1)),
       weightPerMeter_kg_m: Number(calc.weightPerMeterKg.toFixed(1)),
@@ -1210,6 +1245,7 @@ function exportPullsToJSON(calc) {
       pullStart_m: Number(calc.pullStartM.toFixed(3)),
       pullEnd_m: Number(calc.pullEndM.toFixed(3)),
       useMandrel: state.useMandrel,
+      siteMachineId: state.siteMachineId,
       girthWeldInBend: state.girthWeldInBend,
       girthWeldDistance_m: state.girthWeldDist,
       manualPulls: state.manualPulls
@@ -1242,6 +1278,16 @@ function exportPullsToJSON(calc) {
       recommendedMachineClass: calc.machineClass.modelName,
       isMachineCapacitySufficient: calc.machineClass.isSufficient,
       machineUtilizationPercent: calc.machineClass.utilPercent,
+      equipmentAdvisor: (() => {
+        const eq = recommendBendingEquipment(state, calc);
+        return {
+          fieldDesignMoment_kNm: Number(eq.fieldDesignMomentKnm.toFixed(1)),
+          fieldDesignRamForce_ton: Number(eq.fieldDesignRamTon.toFixed(1)),
+          recommendedMachine: eq.recommended,
+          siteCheck: eq.siteCheck,
+          tooling: eq.tooling
+        };
+      })(),
       failedChecks: calc.failedChecks.map(c => ({ key: c.key, label: c.label }))
     },
     pullSchedule: {
@@ -1602,7 +1648,109 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
   const t2_dirY = -Math.sin(thetaRad);
   const endX = x_pt + t2_len_px * t2_dirX;
   const endY = y_pt + t2_len_px * t2_dirY;
-  
+
+  const isLight = isPrintMode || document.body.classList.contains('light-theme');
+  const textColor = isPrintMode ? '#000000' : (isLight ? '#0f172a' : '#cbd5e1');
+  const subTextColor = isPrintMode ? '#334155' : (isLight ? '#475569' : '#94a3b8');
+  const dimLineColor = isPrintMode ? '#334155' : (isLight ? '#64748b' : '#94a3b8');
+  const endCapColor = isPrintMode ? '#000000' : (isLight ? '#0f172a' : '#ffffff');
+  const radiusColor = isPrintMode ? '#0284c7' : (isLight ? '#0284c7' : '#38bdf8');
+  const arcColor = isPrintMode ? '#b45309' : (isLight ? '#d97706' : '#f59e0b');
+  const pillBg = isPrintMode ? '#ffffff' : (isLight ? 'rgba(248,250,252,0.92)' : 'rgba(15,23,42,0.88)');
+
+  // --- PIPE SHELL GEOMETRY COORDINATES ---
+  const r_int = r_vis - pipeDiaVis / 2;
+  const int_startX = startX;
+  const int_startY = startY - pipeDiaVis / 2;
+  const int_pcX = x_pc;
+  const int_pcY = y_pc - pipeDiaVis / 2;
+  const int_ptX = cx + r_int * Math.sin(thetaRad);
+  const int_ptY = cy + r_int * Math.cos(thetaRad);
+  const int_endX = int_ptX + t2_len_px * t2_dirX;
+  const int_endY = int_ptY + t2_len_px * t2_dirY;
+
+  const r_ext = r_vis + pipeDiaVis / 2;
+  const ext_startX = startX;
+  const ext_startY = startY + pipeDiaVis / 2;
+  const ext_pcX = x_pc;
+  const ext_pcY = y_pc + pipeDiaVis / 2;
+  const ext_ptX = cx + r_ext * Math.sin(thetaRad);
+  const ext_ptY = cy + r_ext * Math.cos(thetaRad);
+  const ext_endX = ext_ptX + t2_len_px * t2_dirX;
+  const ext_endY = ext_ptY + t2_len_px * t2_dirY;
+
+  // --- FILLED PIPE BODY & CLAMPING / STRESS ZONE HIGHLIGHTS ---
+  const bodyPath = `
+    M ${int_startX} ${int_startY}
+    L ${int_pcX} ${int_pcY}
+    A ${r_int} ${r_int} 0 0 0 ${int_ptX} ${int_ptY}
+    L ${int_endX} ${int_endY}
+    L ${ext_endX} ${ext_endY}
+    L ${ext_ptX} ${ext_ptY}
+    A ${r_ext} ${r_ext} 0 0 1 ${ext_pcX} ${ext_pcY}
+    L ${ext_startX} ${ext_startY}
+    Z
+  `;
+  const elemBody = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  elemBody.setAttribute('d', bodyPath);
+  elemBody.setAttribute('fill', isPrintMode ? 'rgba(15,23,42,0.06)' : (isLight ? 'rgba(51,65,85,0.12)' : 'rgba(148,163,184,0.14)'));
+  elemBody.setAttribute('stroke', 'none');
+  g.appendChild(elemBody);
+
+  // Bend Arc Stress Band Highlights (Compression top, Tension bottom)
+  if (thetaRad > 0.005) {
+    const r_midExt = r_vis + pipeDiaVis * 0.25;
+    const extBand = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    extBand.setAttribute(
+      'd',
+      `M ${x_pc} ${y_pc + pipeDiaVis * 0.25} A ${r_midExt} ${r_midExt} 0 0 0 ${cx + r_midExt * Math.sin(thetaRad)} ${cy + r_midExt * Math.cos(thetaRad)} L ${ext_ptX} ${ext_ptY} A ${r_ext} ${r_ext} 0 0 1 ${ext_pcX} ${ext_pcY} Z`
+    );
+    extBand.setAttribute('fill', 'rgba(239, 68, 68, 0.14)');
+    g.appendChild(extBand);
+
+    const r_midInt = r_vis - pipeDiaVis * 0.25;
+    const intBand = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    intBand.setAttribute(
+      'd',
+      `M ${int_pcX} ${int_pcY} A ${r_int} ${r_int} 0 0 0 ${int_ptX} ${int_ptY} L ${cx + r_midInt * Math.sin(thetaRad)} ${cy + r_midInt * Math.cos(thetaRad)} A ${r_midInt} ${r_midInt} 0 0 1 ${x_pc} ${y_pc - pipeDiaVis * 0.25} Z`
+    );
+    intBand.setAttribute('fill', 'rgba(59, 130, 246, 0.14)');
+    g.appendChild(intBand);
+  }
+
+  // Hydraulic Clamping Zone Overlays on Front & Rear Tangents
+  const clampPx = Math.min(t1_len_px, (calc.minClampingLenM || 1.5) * scale);
+  if (clampPx > 6) {
+    const frontClamp = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    frontClamp.setAttribute('x', startX);
+    frontClamp.setAttribute('y', startY - pipeDiaVis / 2 - 4);
+    frontClamp.setAttribute('width', clampPx);
+    frontClamp.setAttribute('height', pipeDiaVis + 8);
+    frontClamp.setAttribute('rx', '3');
+    frontClamp.setAttribute('fill', calc.isFrontClampingSafe ? 'rgba(16, 185, 129, 0.10)' : 'rgba(239, 68, 68, 0.14)');
+    frontClamp.setAttribute('stroke', calc.isFrontClampingSafe ? 'rgba(16, 185, 129, 0.45)' : '#ef4444');
+    frontClamp.setAttribute('stroke-width', '1');
+    frontClamp.setAttribute('stroke-dasharray', '3,3');
+    g.appendChild(frontClamp);
+  }
+  const rearClampPx = Math.min(t2_len_px, (calc.minClampingLenM || 1.5) * scale);
+  if (rearClampPx > 6) {
+    const rStartX = endX - rearClampPx * t2_dirX;
+    const rStartY = endY - rearClampPx * t2_dirY;
+    const perpX = Math.sin(thetaRad) * (pipeDiaVis / 2 + 4);
+    const perpY = Math.cos(thetaRad) * (pipeDiaVis / 2 + 4);
+    const rearPoly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    rearPoly.setAttribute(
+      'points',
+      `${rStartX - perpX},${rStartY - perpY} ${endX - perpX},${endY - perpY} ${endX + perpX},${endY + perpY} ${rStartX + perpX},${rStartY + perpY}`
+    );
+    rearPoly.setAttribute('fill', calc.isRearClampingSafe ? 'rgba(16, 185, 129, 0.10)' : 'rgba(239, 68, 68, 0.14)');
+    rearPoly.setAttribute('stroke', calc.isRearClampingSafe ? 'rgba(16, 185, 129, 0.45)' : '#ef4444');
+    rearPoly.setAttribute('stroke-width', '1');
+    rearPoly.setAttribute('stroke-dasharray', '3,3');
+    g.appendChild(rearPoly);
+  }
+
   // --- CENTERLINE (Neutral Axis) ---
   const pathNeutral = `
     M ${startX} ${startY}
@@ -1620,16 +1768,6 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
   g.appendChild(elemNeutral);
   
   // --- INTRADOS ---
-  const r_int = r_vis - pipeDiaVis / 2;
-  const int_startX = startX;
-  const int_startY = startY - pipeDiaVis / 2;
-  const int_pcX = x_pc;
-  const int_pcY = y_pc - pipeDiaVis / 2;
-  const int_ptX = cx + r_int * Math.sin(thetaRad);
-  const int_ptY = cy + r_int * Math.cos(thetaRad);
-  const int_endX = int_ptX + t2_len_px * t2_dirX;
-  const int_endY = int_ptY + t2_len_px * t2_dirY;
-  
   const pathIntrados = `
     M ${int_startX} ${int_startY}
     L ${int_pcX} ${int_pcY}
@@ -1644,16 +1782,6 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
   g.appendChild(elemInt);
   
   // --- EXTRADOS ---
-  const r_ext = r_vis + pipeDiaVis / 2;
-  const ext_startX = startX;
-  const ext_startY = startY + pipeDiaVis / 2;
-  const ext_pcX = x_pc;
-  const ext_pcY = y_pc + pipeDiaVis / 2;
-  const ext_ptX = cx + r_ext * Math.sin(thetaRad);
-  const ext_ptY = cy + r_ext * Math.cos(thetaRad);
-  const ext_endX = ext_ptX + t2_len_px * t2_dirX;
-  const ext_endY = ext_ptY + t2_len_px * t2_dirY;
-  
   const pathExtrados = `
     M ${ext_startX} ${ext_startY}
     L ${ext_pcX} ${ext_pcY}
@@ -1666,14 +1794,6 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
   elemExt.setAttribute('stroke', isPrintMode ? '#b91c1c' : 'url(#gradTension)');
   elemExt.setAttribute('stroke-width', '3.5');
   g.appendChild(elemExt);
-  
-  const isLight = isPrintMode || document.body.classList.contains('light-theme');
-  const textColor = isPrintMode ? '#000000' : (isLight ? '#0f172a' : '#cbd5e1');
-  const subTextColor = isPrintMode ? '#334155' : (isLight ? '#475569' : '#94a3b8');
-  const dimLineColor = isPrintMode ? '#334155' : (isLight ? '#64748b' : '#94a3b8');
-  const endCapColor = isPrintMode ? '#000000' : (isLight ? '#0f172a' : '#ffffff');
-  const radiusColor = isPrintMode ? '#0284c7' : (isLight ? '#0284c7' : '#38bdf8');
-  const arcColor = isPrintMode ? '#b45309' : (isLight ? '#d97706' : '#f59e0b');
 
   if (!isPrintMode) {
     const arrowStart = dom.arrowStartPath || document.getElementById('arrowStart')?.querySelector('path');
@@ -1684,9 +1804,37 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
     if (arrowEnd) arrowEnd.setAttribute('fill', dimLineColor);
   }
 
-  // End caps
-  drawEndCap(g, int_startX, int_startY, ext_startX, ext_startY, 'Boru Başı', endCapColor);
-  drawEndCap(g, int_endX, int_endY, ext_endX, ext_endY, 'Boru Sonu', endCapColor);
+  // End caps (with 30° bevel chamfer ticks)
+  drawEndCap(g, int_startX, int_startY, ext_startX, ext_startY, 'Boru Başı', endCapColor, -1);
+  drawEndCap(g, int_endX, int_endY, ext_endX, ext_endY, 'Boru Sonu', endCapColor, 1);
+
+  // PC & PT Station Ticks
+  const pcTick = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  pcTick.setAttribute('x1', int_pcX);
+  pcTick.setAttribute('y1', int_pcY - 6);
+  pcTick.setAttribute('x2', ext_pcX);
+  pcTick.setAttribute('y2', ext_pcY + 6);
+  pcTick.setAttribute('stroke', '#10b981');
+  pcTick.setAttribute('stroke-width', '1.8');
+  g.appendChild(pcTick);
+
+  const ptTickXOut = cx + (r_ext + 6) * Math.sin(thetaRad);
+  const ptTickYOut = cy + (r_ext + 6) * Math.cos(thetaRad);
+  const ptTickXIn = cx + (r_int - 6) * Math.sin(thetaRad);
+  const ptTickYIn = cy + (r_int - 6) * Math.cos(thetaRad);
+  const ptTick = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  ptTick.setAttribute('x1', ptTickXIn);
+  ptTick.setAttribute('y1', ptTickYIn);
+  ptTick.setAttribute('x2', ptTickXOut);
+  ptTick.setAttribute('y2', ptTickYOut);
+  ptTick.setAttribute('stroke', '#06b6d4');
+  ptTick.setAttribute('stroke-width', '1.8');
+  g.appendChild(ptTick);
+
+  if (state.showDimensions || isPrintMode) {
+    drawSvgPillText(g, x_pc, int_pcY - 16, `PC ${pullStartM.toFixed(2)}m`, '#10b981', pillBg, 'rgba(16,185,129,0.55)', '9.5px', 'middle');
+    drawSvgPillText(g, clampSvg(ptTickXIn, 45, 940), clampSvg(ptTickYIn - 14, 18, isPrintMode ? 295 : 520), `PT ${calc.pullEndM.toFixed(2)}m`, '#06b6d4', pillBg, 'rgba(6,182,212,0.55)', '9.5px', 'middle');
+  }
   
   // Pull / Step markers
   for (let i = 1; i <= calc.numPulls; i++) {
@@ -1717,9 +1865,9 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
 
     if (isSelected) {
       const stepDist = (calc.pullStartM + calc.pullStepPitch * i).toFixed(2);
-      const calloutX = clampSvg(px + 10, 10, 850);
-      const calloutY = clampSvg(py - 10, 20, isPrintMode ? 310 : 540);
-      drawSvgText(g, calloutX, calloutY, `Paso #${i} (${stepDist}m • +${calc.pullAnglePerStep.toFixed(2)}°)`, '#ef4444', '11px', 'var(--font-mono)', 'bold');
+      const calloutX = clampSvg(px + 10, 12, 820);
+      const calloutY = clampSvg(py - 12, 22, isPrintMode ? 305 : 535);
+      drawSvgPillText(g, calloutX, calloutY, `Paso #${i} (${stepDist}m • +${calc.pullAnglePerStep.toFixed(2)}°)`, '#ef4444', pillBg, '#ef4444', '10.5px', 'start');
     }
   }
   
@@ -1831,17 +1979,60 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
     const radMidY = (startRadY + midArcY) / 2;
     drawSvgText(g, clampSvg(radMidX, 8, 830), clampSvg(radMidY, 20, isPrintMode ? 310 : 540), `Rbend = ${calc.r_bend_m.toFixed(1)} m (${state.radiusMultiplier}D)`, radiusColor, '11px', 'var(--font-mono)', 'bold');
     
-    // Extrados Thinning Label
+    // Extrados Thinning Label (pill background for legibility)
     const midExtAngle = thetaRad * 0.5;
     const midExtX = cx + (r_ext + 14) * Math.sin(midExtAngle);
     const midExtY = cy + (r_ext + 14) * Math.cos(midExtAngle);
-    drawSvgText(g, midExtX - 35, midExtY + 14, `Ekstrados (Çekme) Δt = -${calc.delta_t_thin.toFixed(2)} mm (t: ${calc.t_extrados.toFixed(2)} mm)`, '#dc2626', '10px', 'var(--font-mono)', 'bold');
+    drawSvgPillText(
+      g,
+      clampSvg(midExtX, 140, 850),
+      clampSvg(midExtY + 14, 24, isPrintMode ? 305 : 535),
+      `Ekstrados (Çekme) Δt = -${calc.delta_t_thin.toFixed(2)} mm (t: ${calc.t_extrados.toFixed(2)} mm)`,
+      isPrintMode ? '#b91c1c' : '#f87171',
+      pillBg,
+      'rgba(239,68,68,0.45)',
+      '10px',
+      'middle'
+    );
     
-    // Intrados Thickening Label
+    // Intrados Thickening Label (pill background for legibility)
     const midIntAngle = thetaRad * 0.5;
     const midIntX = cx + (r_int - 14) * Math.sin(midIntAngle);
     const midIntY = cy + (r_int - 14) * Math.cos(midIntAngle);
-    drawSvgText(g, midIntX - 25, midIntY - 6, `İntrados (Basma) +${calc.delta_t_thick.toFixed(2)} mm`, '#1d4ed8', '10px', 'var(--font-mono)');
+    drawSvgPillText(
+      g,
+      clampSvg(midIntX, 120, 870),
+      clampSvg(midIntY - 8, 22, isPrintMode ? 295 : 520),
+      `İntrados (Basma) +${calc.delta_t_thick.toFixed(2)} mm`,
+      isPrintMode ? '#1e40af' : '#60a5fa',
+      pillBg,
+      'rgba(59,130,246,0.45)',
+      '10px',
+      'middle'
+    );
+  }
+
+  // Compact 2D Technical Title Block (Screen & SVG export only)
+  if (!isPrintMode) {
+    const tbX = 768;
+    const tbY = 14;
+    const tbW = 218;
+    const tbH = 74;
+    const tbRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    tbRect.setAttribute('x', tbX);
+    tbRect.setAttribute('y', tbY);
+    tbRect.setAttribute('width', tbW);
+    tbRect.setAttribute('height', tbH);
+    tbRect.setAttribute('rx', '6');
+    tbRect.setAttribute('fill', isLight ? 'rgba(248,250,252,0.92)' : 'rgba(15,23,42,0.88)');
+    tbRect.setAttribute('stroke', calc.overallPass ? 'rgba(16,185,129,0.55)' : 'rgba(239,68,68,0.65)');
+    tbRect.setAttribute('stroke-width', '1.2');
+    g.appendChild(tbRect);
+
+    drawSvgText(g, tbX + 10, tbY + 18, `${state.pipeNo || 'Boru'} • ${state.npsLabel} (${state.od.toFixed(0)}×${state.t_nom.toFixed(1)} mm)`, textColor, '10.5px', 'var(--font-mono)', 'bold');
+    drawSvgText(g, tbX + 10, tbY + 34, `R = ${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D) • θ = ${state.targetAngle.toFixed(2)}°`, subTextColor, '10px', 'var(--font-mono)');
+    drawSvgText(g, tbX + 10, tbY + 50, `${calc.numPulls} Paso • İlerleme ${(calc.pullStepPitch * 1000).toFixed(0)} mm`, subTextColor, '10px', 'var(--font-mono)');
+    drawSvgText(g, tbX + 10, tbY + 65, `${calc.overallPass ? '✓ KABUL' : '✗ RET'} • ${calc.stdCriteria.shortRef}`, calc.overallPass ? '#10b981' : '#ef4444', '10px', 'var(--font-mono)', 'bold');
   }
 
   // --- GIRTH WELD IN 2D SKETCH ---
@@ -1897,7 +2088,7 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
   }
 }
 
-function drawEndCap(g, x1, y1, x2, y2, label, color = '#ffffff') {
+function drawEndCap(g, x1, y1, x2, y2, label, color = '#ffffff', dirSign = -1) {
   const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
   line.setAttribute('x1', x1);
   line.setAttribute('y1', y1);
@@ -1906,7 +2097,50 @@ function drawEndCap(g, x1, y1, x2, y2, label, color = '#ffffff') {
   line.setAttribute('stroke', color);
   line.setAttribute('stroke-width', '2.5');
   g.appendChild(line);
-  drawSvgText(g, (x1 + x2) / 2, (y1 + y2) / 2 - 10, label, color, '10px', "'JetBrains Mono', monospace", 'bold', 'middle');
+
+  // Subtle 30° weld bevel chamfer ticks along axis
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ax = (-dy / len) * dirSign;
+  const ay = (dx / len) * dirSign;
+  const bevDepth = Math.min(5, len * 0.22);
+  for (const [px, py, sx, sy] of [[x1, y1, dx / len, dy / len], [x2, y2, -dx / len, -dy / len]]) {
+    const bev = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    bev.setAttribute('x1', px);
+    bev.setAttribute('y1', py);
+    bev.setAttribute('x2', px + ax * bevDepth + sx * (bevDepth * 0.65));
+    bev.setAttribute('y2', py + ay * bevDepth + sy * (bevDepth * 0.65));
+    bev.setAttribute('stroke', color);
+    bev.setAttribute('stroke-width', '1.4');
+    bev.setAttribute('opacity', '0.75');
+    g.appendChild(bev);
+  }
+
+  drawSvgText(g, (x1 + x2) / 2, (y1 + y2) / 2 - 11, label, color, '10px', "'JetBrains Mono', monospace", 'bold', 'middle');
+}
+
+function drawSvgPillText(g, x, y, text, textColor, bgFill, strokeColor, fontSize = '10px', textAnchor = 'middle') {
+  const txtStr = String(text || '');
+  const padX = 7;
+  const estW = Math.max(34, txtStr.length * 6.0 + padX * 2);
+  const h = 17;
+  let rx = x - padX;
+  if (textAnchor === 'middle') rx = x - estW / 2;
+  else if (textAnchor === 'end') rx = x - estW + padX;
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  rect.setAttribute('x', rx);
+  rect.setAttribute('y', y - 12);
+  rect.setAttribute('width', estW);
+  rect.setAttribute('height', h);
+  rect.setAttribute('rx', '4');
+  rect.setAttribute('fill', bgFill);
+  if (strokeColor) {
+    rect.setAttribute('stroke', strokeColor);
+    rect.setAttribute('stroke-width', '0.9');
+  }
+  g.appendChild(rect);
+  drawSvgText(g, x, y, txtStr, textColor, fontSize, 'var(--font-mono)', 'bold', textAnchor);
 }
 
 function drawDimensionLine(g, x1, y1, x2, y2, text, strokeColor = '#94a3b8', textColor = '#cbd5e1', isPrint = false) {
@@ -2172,11 +2406,15 @@ function updatePrintableCard(calc) {
   if (dom.prtArcLength) dom.prtArcLength.textContent = `${tr(calc.l_arc_m)} m (makine yayı: ${tr(calc.l_bent_m)} m)`;
   if (dom.prtSpringback) dom.prtSpringback.textContent = `${tr(calc.springbackDeg)}°`;
   if (dom.prtMachineAngle) dom.prtMachineAngle.textContent = `${tr(calc.machineAngleDeg)}°`;
+  const equipPrt = recommendBendingEquipment(state, calc);
   if (dom.prtBendingForce) {
-    dom.prtBendingForce.textContent = `${tr(calc.plasticMomentKnm, 0)} kNm / ~${tr(calc.ramForceTon, 0)} Ton (${tr(calc.ramForceKn, 0)} kN)`;
+    dom.prtBendingForce.textContent = `${tr(calc.plasticMomentKnm, 0)} kNm (Saha: ~${tr(equipPrt.fieldDesignMomentKnm, 0)} kNm) / ~${tr(calc.ramForceTon, 0)} t (Saha: ~${tr(equipPrt.fieldDesignRamTon, 0)} t)`;
   }
   if (dom.prtMachineClass) {
-    dom.prtMachineClass.textContent = `${calc.machineClass.modelName} (${calc.machineClass.isSufficient ? 'KAPASİTE DAHİLİ' : 'AŞIM'})`;
+    dom.prtMachineClass.textContent = `${equipPrt.recommended.modelName} | Kıyas: ${equipPrt.siteCheck.modelName} (${equipPrt.siteCheck.badge}, ~${equipPrt.siteCheck.estimatedHydraulicBar} bar)`;
+  }
+  if (dom.prtEquipmentSummary) {
+    dom.prtEquipmentSummary.textContent = `Kalıp: ${equipPrt.tooling.dieLiner} • Mandrel: ${equipPrt.tooling.mandrelLevel} (Min ${equipPrt.tooling.minReachRodM} m reach rod) • ${equipPrt.tooling.sideboomClass}`;
   }
   
   // Section 3
@@ -2511,6 +2749,8 @@ function restoreState(customData = null) {
     state.manualPulls = Number.isFinite(mn) ? Math.min(60, Math.max(2, mn)) : null;
   }
   state.useMandrel = data.useMandrel !== undefined ? !!data.useMandrel : state.useMandrel;
+  state.coatingType = oneOf(data.coatingType, ['3lpe', 'fbe', 'bare'], state.coatingType);
+  state.siteMachineId = oneOf(data.siteMachineId, ['auto', 'pb_6_20', 'pb_16_30', 'pb_22_36', 'pb_32_42', 'pb_36_48', 'pb_48_60'], state.siteMachineId);
   state.girthWeldInBend = data.girthWeldInBend !== undefined ? !!data.girthWeldInBend : state.girthWeldInBend;
   state.girthWeldDist = num(data.girthWeldDist, state.girthWeldDist, 0.1, 30);
   state.showDimensions = data.showDimensions !== undefined ? !!data.showDimensions : state.showDimensions;
@@ -2545,6 +2785,8 @@ function restoreState(customData = null) {
     state.gradeName = data.gradeName;
   }
   setVal(dom.selSeamType, state.seamType);
+  setVal(dom.selCoatingType, state.coatingType);
+  setVal(dom.selSiteMachine, state.siteMachineId);
   setVal(dom.selClockPos, state.clockPos);
   setVal(dom.inpSeamAngle, state.seamAngle);
   if (dom.groupCustomSeamAngle) dom.groupCustomSeamAngle.style.display = state.clockPos === 'custom' ? 'block' : 'none';
@@ -2903,6 +3145,22 @@ function setupEventListeners() {
         openCompoundModal();
       }
       updateUI();
+    });
+  }
+
+  // Coating Type & Site Bending Machine Compare Selectors
+  if (dom.selCoatingType) {
+    dom.selCoatingType.addEventListener('change', (e) => {
+      state.coatingType = e.target.value;
+      updateUI();
+      scheduleSave();
+    });
+  }
+  if (dom.selSiteMachine) {
+    dom.selSiteMachine.addEventListener('change', (e) => {
+      state.siteMachineId = e.target.value;
+      updateUI();
+      scheduleSave();
     });
   }
 
@@ -3377,7 +3635,11 @@ function setupEventListeners() {
     state.showDimensions = !state.showDimensions;
     dom.btnToggleLabels.textContent = state.showDimensions ? 'Ölçüleri Gizle' : 'Ölçüleri Göster';
     dom.btnToggleLabels.setAttribute('aria-pressed', String(state.showDimensions));
-    render2DSketch(runCalculations());
+    const calc = runCalculations();
+    render2DSketch(calc);
+    if (dom.view3D && dom.view3D.classList.contains('active') && typeof update3DPipe === 'function') {
+      update3DPipe(calc);
+    }
   });
 
   // 3D Control Buttons

@@ -248,7 +248,15 @@
         </div>
       </div>
 
-      <!-- Custom Seam Angle (hidden unless custom selected) -->
+      <!-- External Pipe Coating Type -->
+      <div class="form-group">
+        <label for="selCoatingType" class="field-label">Dış Kaplama Tipi (Kalıp Astarı Seçimi)</label>
+        <select id="selCoatingType" class="form-select">
+          <option value="3lpe" selected>3LPE / 3LPP (Polietilen / Polipropilen)</option>
+          <option value="fbe">FBE (Epoksi Kaplama)</option>
+          <option value="bare">Çıplak Boru (Kaplamasız)</option>
+        </select>
+      </div>
       <div class="form-group" id="groupCustomSeamAngle" style="display:none;">
         <label for="inpSeamAngle" class="field-label">Özel Dikiş Açısı (Nötr Eksen ±10°)</label>
         <div class="input-with-angle">
@@ -1206,6 +1214,31 @@
               <strong id="matValMachineStatus" class="text-success">KAPASİTE DAHİLİ (%91 Kullanım)</strong>
             </li>
           </ul>
+          <div class="equip-compare-row">
+            <label for="selSiteMachine" class="field-label">Şantiyedeki Mevcut Makineyi Kıyasla:</label>
+            <select id="selSiteMachine" class="form-select equip-select">
+              <option value="auto" selected>Otomatik Önerilen Sınıf</option>
+              <option value="pb_6_20">PB 6"-20" (Küçük Çap • 1.600 kNm)</option>
+              <option value="pb_16_30">PB 16"-30" (Orta Çap • 3.800 kNm)</option>
+              <option value="pb_22_36">PB 22"-36" (İletim Hattı • 6.800 kNm)</option>
+              <option value="pb_32_42">PB 32"-42" (Büyük Çap • 9.200 kNm)</option>
+              <option value="pb_36_48">PB 36"-48" (Ağır Hizmet • 12.800 kNm)</option>
+              <option value="pb_48_60">PB 48"-60" (Süper Ağır • 20.500 kNm)</option>
+            </select>
+          </div>
+          <div class="equip-advisor-box pass" id="equipmentAdvisorBox" aria-live="polite">
+            <div class="equip-advisor-head">
+              <span class="badge-mini pass" id="badgeEquipAdvisor">UYGUN</span>
+              <span class="equip-advisor-pressure" id="txtEquipPressure">Tahmini Basınç: ~158 bar</span>
+            </div>
+            <div class="equip-advisor-msg" id="txtEquipAdvisorMsg">Seçili makine boruyu saha üst sınırıyla güvenle büker.</div>
+            <div class="equip-advisor-grid">
+              <div class="equip-advisor-item"><strong>Kalıp &amp; Astar:</strong> <span id="txtEquipDieLiner">—</span></div>
+              <div class="equip-advisor-item"><strong>Mandrel &amp; Reach Rod:</strong> <span id="txtEquipMandrel">—</span></div>
+              <div class="equip-advisor-item"><strong>Sideboom &amp; Nakliye:</strong> <span id="txtEquipSideboom">—</span></div>
+            </div>
+            <div class="equip-advisor-note">Ön seçim ve mobilizasyon tahmini — kesin limit için üretici Max Wall Chart teyit edilmelidir.</div>
+          </div>
         </div>
       </div>
 
@@ -1311,6 +1344,10 @@
           <td id="prtBendingForce">5.626 kNm / ~1.004 Ton</td>
           <td class="prt-label">Önerilen Büküm Makinesi:</td>
           <td id="prtMachineClass">PB 36"-48" (KAPASİTE DAHİLİ)</td>
+        </tr>
+        <tr>
+          <td class="prt-label">Takım, Kalıp & Saha Ekipmanı:</td>
+          <td id="prtEquipmentSummary" colspan="3">—</td>
         </tr>
       </tbody>
     </table>

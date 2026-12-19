@@ -483,6 +483,15 @@
   /* ==========================================================================
      Bending Machine Classification Engine (CRC-Evans / Superior / DMI PB Series)
      ========================================================================== */
+  const BENDING_MACHINE_CATALOG = [
+    { id: 'pb_6_20',  modelName: 'PB 6"-20" (Küçük Çap)',    minOdMm: 100,  maxOdMm: 508,  minAdapterOdMm: 88,  maxMomentKnm: 1600,  capacityTon: 320,  ratedPressureBar: 210, machineWeightTon: 9  },
+    { id: 'pb_16_30', modelName: 'PB 16"-30" (Orta Çap)',    minOdMm: 406,  maxOdMm: 762,  minAdapterOdMm: 323, maxMomentKnm: 3800,  capacityTon: 620,  ratedPressureBar: 210, machineWeightTon: 18 },
+    { id: 'pb_22_36', modelName: 'PB 22"-36" (İletim Hattı)', minOdMm: 558,  maxOdMm: 915,  minAdapterOdMm: 457, maxMomentKnm: 6800,  capacityTon: 950,  ratedPressureBar: 240, machineWeightTon: 26 },
+    { id: 'pb_32_42', modelName: 'PB 32"-42" (Büyük Çap)',   minOdMm: 812,  maxOdMm: 1067, minAdapterOdMm: 609, maxMomentKnm: 9200,  capacityTon: 1150, ratedPressureBar: 250, machineWeightTon: 34 },
+    { id: 'pb_36_48', modelName: 'PB 36"-48" (Ağır Hizmet)', minOdMm: 914,  maxOdMm: 1220, minAdapterOdMm: 711, maxMomentKnm: 12800, capacityTon: 1450, ratedPressureBar: 250, machineWeightTon: 44 },
+    { id: 'pb_48_60', modelName: 'PB 48"-60" (Süper Ağır)',  minOdMm: 1219, maxOdMm: 1525, minAdapterOdMm: 914, maxMomentKnm: 20500, capacityTon: 2000, ratedPressureBar: 280, machineWeightTon: 62 }
+  ];
+
   function getBendingMachineClass(odMm, ramTon) {
     let modelName = 'PB 16"-30"';
     let capTon = 450;
@@ -1031,7 +1040,9 @@
         designPressure: pipe.designPressure_bar,
         designFactor: pipe.designFactor,
         designTemp: pipe.designTemperature_C,
+        coatingType: pipe.coatingType,
         bendType: bend.bendType,
+        siteMachineId: bend.siteMachineId,
         targetAngle: bend.targetAngle_deg,
         compoundHoriAngle: comp.horizontalAngle_deg,
         compoundHoriDir: comp.horizontalDirection,
@@ -1743,6 +1754,214 @@
     };
   }
 
+  /* ==========================================================================
+     Seviye B: Saha Makine, Kalıp/Kaplama, Mandrel & Sideboom Danışmanı
+     ========================================================================== */
+  function recommendBendingEquipment(st, calc = null) {
+    const state = sanitizeCalcInputs(st);
+    const c = calc || runCalculations(state);
+    const coatingType = ['3lpe', 'fbe', 'bare'].includes(state.coatingType) ? state.coatingType : '3lpe';
+    const siteMachineId = typeof state.siteMachineId === 'string' && state.siteMachineId ? state.siteMachineId : 'auto';
+
+    // Saha Tasarım Yükü: API 5L pozitif et kalınlığı (+10% kaynaklı / +12.5% dikişsiz) × gerçek akma (+12%) × kalıp sürtünmesi (+5%)
+    const kYield = 1.12;
+    const kWtPlus = state.seamType === 'SMLS' ? 1.125 : 1.10;
+    const kFriction = 1.05;
+    const fieldFactor = kYield * kWtPlus * kFriction;
+
+    const nominalMomentKnm = Math.max(0, Number(c.plasticMomentKnm) || 0);
+    const fieldDesignMomentKnm = nominalMomentKnm * fieldFactor;
+    const nominalRamTon = Math.max(0, Number(c.ramForceTon) || 0);
+    const fieldDesignRamTon = nominalRamTon * fieldFactor;
+    const fieldDesignRamKn = (Number(c.ramForceKn) || 0) * fieldFactor;
+
+    const evaluateMachine = (m) => {
+      const odTooLarge = state.od > m.maxOdMm + 1;
+      const odTooSmall = state.od < m.minAdapterOdMm - 1;
+      const odFitsNative = state.od >= m.minOdMm - 1 && state.od <= m.maxOdMm + 1;
+      const requiresAdapterDie = !odFitsNative && !odTooLarge && !odTooSmall;
+
+      const nominalUtilPct = Math.round(
+        Math.max(nominalMomentKnm / m.maxMomentKnm, nominalRamTon / m.capacityTon) * 100
+      );
+      const fieldUtilPct = Math.round(
+        Math.max(fieldDesignMomentKnm / m.maxMomentKnm, fieldDesignRamTon / m.capacityTon) * 100
+      );
+      const estimatedHydraulicBar = Math.min(
+        Math.round(m.ratedPressureBar * 1.25),
+        Math.round((fieldUtilPct / 100) * m.ratedPressureBar)
+      );
+      const canHandleField = !odTooLarge && !odTooSmall && fieldUtilPct <= 100;
+      const comfortableField = !odTooLarge && !odTooSmall && fieldUtilPct <= 95;
+
+      return {
+        ...m,
+        odTooLarge,
+        odTooSmall,
+        odFitsNative,
+        requiresAdapterDie,
+        nominalUtilPct,
+        fieldUtilPct,
+        estimatedHydraulicBar,
+        canHandleField,
+        comfortableField
+      };
+    };
+
+    const evaluatedList = BENDING_MACHINE_CATALOG.map(evaluateMachine);
+    let recEval =
+      evaluatedList.find((m) => m.odFitsNative && m.comfortableField) ||
+      evaluatedList.find((m) => m.odFitsNative && m.canHandleField) ||
+      null;
+    let steppedUpForHeavyWall = false;
+    if (!recEval) {
+      recEval =
+        evaluatedList.find((m) => !m.odTooLarge && !m.odTooSmall && m.comfortableField) ||
+        evaluatedList.find((m) => !m.odTooLarge && !m.odTooSmall && m.canHandleField) ||
+        null;
+      if (recEval) steppedUpForHeavyWall = true;
+    }
+
+    const exceedsCatalog = !recEval;
+    if (!recEval) {
+      const largestCapableOd = evaluatedList.filter((m) => !m.odTooLarge);
+      recEval = largestCapableOd.length > 0
+        ? largestCapableOd[largestCapableOd.length - 1]
+        : evaluatedList[evaluatedList.length - 1];
+    }
+
+    const selectedSiteEval = siteMachineId !== 'auto'
+      ? evaluatedList.find((m) => m.id === siteMachineId) || null
+      : null;
+    const activeEval = selectedSiteEval || recEval;
+    const isCompareMode = Boolean(selectedSiteEval);
+
+    let status = 'pass';
+    let badge = 'UYGUN';
+    let explanation = '';
+
+    if (activeEval.odTooLarge || activeEval.odTooSmall) {
+      status = 'fail';
+      badge = 'ÇAP UYUMSUZ';
+      const dirTxt = activeEval.odTooLarge
+        ? `boru çapı (${state.od.toFixed(0)} mm) makine üst sınırını (${activeEval.maxOdMm} mm)`
+        : `boru çapı (${state.od.toFixed(0)} mm) redüksiyon alt sınırını (${activeEval.minAdapterOdMm} mm)`;
+      explanation = `${activeEval.modelName}: ${dirTxt} aşıyor. ${exceedsCatalog ? 'Özel ağır hizmet / sıcak indüksiyon büküm gerekir.' : `Önerilen sınıf: ${recEval.modelName}.`}`;
+    } else if (activeEval.fieldUtilPct > 100 && activeEval.nominalUtilPct > 100) {
+      status = 'fail';
+      badge = 'YETERSİZ';
+      explanation = `${activeEval.modelName} hem nominal (%${activeEval.nominalUtilPct}) hem saha üst sınırında (%${activeEval.fieldUtilPct}) aşılıyor. ${exceedsCatalog ? 'Katalog üstü yük: Sıcak İndüksiyon Büküm veya çift makine/özel ağır pres değerlendirin.' : `Üst sınıf önerilir: ${recEval.modelName} (saha kullanımı %${recEval.fieldUtilPct}).`}`;
+    } else if (activeEval.fieldUtilPct > 100) {
+      status = 'warn';
+      badge = 'SAHA YÜKÜ SINIRDA';
+      explanation = `${activeEval.modelName} nominalde (%${activeEval.nominalUtilPct}) yeterli ancak gerçek akma/+tolerans üst sınırında %${activeEval.fieldUtilPct} yüke çıkıyor. ${exceedsCatalog ? 'Katalog sınırı: maksimum sertlik/et kontrolü yapın.' : `Emniyetli saha payı için ${recEval.modelName} önerilir.`}`;
+    } else if (activeEval.requiresAdapterDie) {
+      status = 'warn';
+      badge = 'REDÜKSİYON KALIP';
+      explanation = steppedUpForHeavyWall && !isCompareMode
+        ? `Ağır cidar/yüksek akma nedeniyle alt sınıf aşıldı; ${activeEval.modelName} makine + ${state.npsLabel} redüksiyon kalıp setine terfi edildi (%${activeEval.fieldUtilPct} saha yükü).`
+        : `${activeEval.modelName} seçili çapı (${state.npsLabel}) ${state.npsLabel} redüksiyon kalıp/stiffback adaptör setiyle güvenle büker (%${activeEval.fieldUtilPct} saha yükü).`;
+    } else if (activeEval.fieldUtilPct > 90) {
+      status = 'warn';
+      badge = 'YÜKSEK KULLANIM';
+      explanation = `${activeEval.modelName} kapasite dahilinde ancak saha üst sınırında %${activeEval.fieldUtilPct} kullanım (~${activeEval.estimatedHydraulicBar} bar). Hidrolik basınç ve kalıp yağlamasını kontrol edin.`;
+    } else {
+      status = 'pass';
+      badge = 'UYGUN';
+      explanation = `${activeEval.modelName} boruyu saha üst sınırı dahil %${activeEval.fieldUtilPct} yükle rahatlıkla büker (~${activeEval.estimatedHydraulicBar} bar / ${activeEval.maxMomentKnm.toLocaleString('tr-TR')} kNm kapasite).`;
+    }
+
+    // Takım, Kaplama, Mandrel & Sideboom Önerileri
+    const coatingMap = {
+      '3lpe': '3LPE/3LPP',
+      'fbe': 'FBE Epoksi',
+      'bare': 'Çıplak Boru'
+    };
+    const dieBase = coatingType === 'bare'
+      ? 'Standart çelik büküm kalıbı + çelik stiffback'
+      : `Poliüretan (Üretan) astarlı kalıp + üretan stiffback (${coatingMap[coatingType]} koruma${coatingType === '3lpe' ? '; <5°C ortamda kaplama çatlama riski kontrol edilmeli' : '; epoksi kırılma korumalı'})`;
+    const dieLiner = activeEval.requiresAdapterDie
+      ? `${dieBase} + ${state.npsLabel} redüksiyon adaptörü`
+      : dieBase;
+
+    const dtRatio = c.D_to_t || (state.od / Math.max(0.5, state.t_nom));
+    const minReachRodM = Math.ceil(state.length + 2);
+    let mandrelLevel = 'OPSİYONEL';
+    let mandrelText = `D/t = ${dtRatio.toFixed(1)} (< 30, kalın cidar) → Mandrel opsiyonel; dar yarıçapta (<30D) önerilir.`;
+    if (dtRatio >= 40) {
+      mandrelLevel = 'ZORUNLU';
+      mandrelText = `D/t = ${dtRatio.toFixed(1)} (≥ 40) → Hidrolik İç Mandrel ZORUNLU · Min. ${minReachRodM} m reach rod.`;
+    } else if (dtRatio >= 30) {
+      mandrelLevel = 'ÖNERİLİR';
+      mandrelText = `D/t = ${dtRatio.toFixed(1)} (30–40) → Hidrolik İç Mandrel ŞİDDETLE ÖNERİLİR · Min. ${minReachRodM} m reach rod.`;
+    }
+    const mandrelWarning = dtRatio >= 40 && !state.useMandrel;
+    if (mandrelWarning) {
+      mandrelText += ' ⚠ Şu an mandrelsiz seçili — buruşma/ovalite riski yüksek!';
+    }
+
+    const swl = Number(c.minRecommendedSlingSwlTon) || 0;
+    const pipeTon = Number(c.totalPipeWeightTon) || 0;
+    let sideboomClass = '40T Sınıfı Sideboom / 25T Mobil Vinç';
+    if (swl > 16) {
+      sideboomClass = '100T+ Ağır Sideboom (veya Çift Sideboom Tandem)';
+    } else if (swl > 9) {
+      sideboomClass = '80–90T Sınıfı Ağır Sideboom';
+    } else if (swl > 4) {
+      sideboomClass = '60–70T Sınıfı Sideboom';
+    }
+    const sideboomText = `${sideboomClass} · Boru: ${pipeTon.toFixed(1)}t (SWL ≥ ${swl.toFixed(1)}t) · Makine: ~${activeEval.machineWeightTon}t lowbed`;
+
+    return {
+      coatingType,
+      siteMachineId,
+      isCompareMode,
+      exceedsCatalog,
+      steppedUpForHeavyWall,
+      fieldFactor: Number(fieldFactor.toFixed(3)),
+      nominalMomentKnm,
+      fieldDesignMomentKnm,
+      nominalRamTon,
+      fieldDesignRamTon,
+      fieldDesignRamKn,
+      recommended: {
+        id: recEval.id,
+        modelName: recEval.modelName,
+        maxMomentKnm: recEval.maxMomentKnm,
+        capacityTon: recEval.capacityTon,
+        ratedPressureBar: recEval.ratedPressureBar,
+        machineWeightTon: recEval.machineWeightTon,
+        nominalUtilPct: recEval.nominalUtilPct,
+        fieldUtilPct: recEval.fieldUtilPct,
+        estimatedHydraulicBar: recEval.estimatedHydraulicBar,
+        requiresAdapterDie: recEval.requiresAdapterDie
+      },
+      siteCheck: {
+        id: activeEval.id,
+        modelName: activeEval.modelName,
+        status,
+        badge,
+        nominalUtilPct: activeEval.nominalUtilPct,
+        fieldUtilPct: activeEval.fieldUtilPct,
+        estimatedHydraulicBar: activeEval.estimatedHydraulicBar,
+        requiresAdapterDie: activeEval.requiresAdapterDie,
+        odTooLarge: activeEval.odTooLarge,
+        odTooSmall: activeEval.odTooSmall,
+        explanation
+      },
+      tooling: {
+        dieLiner,
+        mandrelLevel,
+        mandrelWarning,
+        minReachRodM,
+        mandrelText,
+        sideboomClass,
+        sideboomText
+      },
+      disclaimer: 'Ön seçim ve mobilizasyon tahmini — kesin limit için üretici Max Wall Thickness Chart tablosu doğrulanmalıdır.'
+    };
+  }
+
   return {
     PRESETS,
     parseLocaleFloat,
@@ -1755,6 +1974,8 @@
     validateClockSafety,
     getTemperatureDeratingFactor,
     getBendingMachineClass,
+    BENDING_MACHINE_CATALOG,
+    recommendBendingEquipment,
     runCalculations,
     calculateAsBuiltEvaluation,
     parseColdBendJSON,

@@ -15,6 +15,7 @@ const {
   validateClockSafety,
   getTemperatureDeratingFactor,
   getBendingMachineClass,
+  recommendBendingEquipment,
   runCalculations,
   calculateAsBuiltEvaluation,
   parseColdBendJSON,
@@ -196,6 +197,34 @@ describe('4. Sıcaklık Düşümü ve Makine Sınıfı', () => {
     const over = getBendingMachineClass(914.4, 1250);
     assert.equal(over.isSufficient, false);
     assert.ok(over.utilPercent > 100);
+  });
+
+  it('recommendBendingEquipment otomatik terfi, mevcut makine kıyaslama ve kalıp/mandrel/sideboom önerir', () => {
+    // 1. BOTAŞ 36" (914.4 x 14.3 mm X70, 12m, 3LPE): saha tasarım yükü > nominal, D/t > 40 => Mandrel ZORUNLU, min 14m reach rod
+    const baseEq = recommendBendingEquipment(makeBaseState({ coatingType: '3lpe' }));
+    assert.ok(baseEq.fieldDesignMomentKnm > baseEq.nominalMomentKnm);
+    assert.equal(baseEq.siteCheck.status, 'pass');
+    assert.equal(baseEq.siteCheck.badge, 'UYGUN');
+    assert.equal(baseEq.tooling.mandrelLevel, 'ZORUNLU');
+    assert.equal(baseEq.tooling.minReachRodM, 14);
+    assert.ok(baseEq.tooling.dieLiner.includes('Poliüretan'));
+    assert.ok(baseEq.tooling.sideboomClass.includes('Sideboom'));
+
+    // 2. Ağır cidar 30" (762 x 32 mm X70): PB 16"-30" (3800 kNm) aşılır -> PB 22"-36" veya üstüne terfi + redüksiyon
+    const heavyWall = recommendBendingEquipment(makeBaseState({ od: 762, npsLabel: 'NPS 30"', t_nom: 32, smys: 485 }));
+    assert.notEqual(heavyWall.recommended.id, 'pb_16_30');
+    assert.ok(heavyWall.recommended.maxMomentKnm >= heavyWall.fieldDesignMomentKnm);
+
+    // 3. Mevcut makine kıyaslama: 36" boruda PB 6"-20" -> ÇAP UYUMSUZ
+    const tooSmall = recommendBendingEquipment(makeBaseState({ siteMachineId: 'pb_6_20' }));
+    assert.equal(tooSmall.siteCheck.status, 'fail');
+    assert.equal(tooSmall.siteCheck.badge, 'ÇAP UYUMSUZ');
+
+    // 4. Kaplama tipleri (bare vs fbe)
+    const bareEq = recommendBendingEquipment(makeBaseState({ coatingType: 'bare' }));
+    assert.ok(bareEq.tooling.dieLiner.includes('Standart çelik'));
+    const fbeEq = recommendBendingEquipment(makeBaseState({ coatingType: 'fbe' }));
+    assert.ok(fbeEq.tooling.dieLiner.includes('FBE Epoksi'));
   });
 });
 

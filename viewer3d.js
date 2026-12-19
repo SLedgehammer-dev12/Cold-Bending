@@ -33,6 +33,25 @@ let is3DInitialized = false;
 let is3DContextLost = false;
 let resizeObserver3D = null;
 
+// Helper for cross-browser canvas rounded rectangles (shared by 3D sprites & Easter Egg bubbles)
+function drawCanvasRoundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+}
+
 function disposeObject3D(root) {
   if (!root) return;
   if (scene3D) scene3D.remove(root);
@@ -277,6 +296,7 @@ function init3DScene() {
   function animate() {
     requestAnimationFrame(animate);
     if (is3DContextLost || document.hidden || !dom.view3D.classList.contains('active')) return;
+    tick3DAmbientEffects((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001);
     if (controls3D) controls3D.update();
     renderer3D.render(scene3D, camera3D);
   }
@@ -465,7 +485,9 @@ function export3DToSTL() {
     }
     return;
   }
-  const targets = [pipeMesh3D, pipeInnerMesh3D, ...(pipeCaps3D || [])].filter((m) => m && m.isMesh);
+  const targets = [pipeMesh3D, pipeInnerMesh3D, ...(pipeCaps3D || [])].filter(
+    (m) => m && m.isMesh && !(m.userData && m.userData.excludeFromSTL)
+  );
   const triangles = [];
   targets.forEach((m) => {
     triangles.push(...extractTrianglesFromObject3D(m, 1000));
@@ -821,25 +843,6 @@ function update3DPipe(calc, angleOverrideDeg = null) {
     if (dom.legend3DValueInt) dom.legend3DValueInt.textContent = '—';
   }
 
-  // Helper for cross-browser canvas rounded rectangles
-  const drawCanvasRoundRect = (ctx, x, y, w, h, r) => {
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(x, y, w, h, r);
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
-    }
-  };
-
   const tNom = state.t_nom || 14.3;
 
   // Update wall thickness display in legend
@@ -852,10 +855,13 @@ function update3DPipe(calc, angleOverrideDeg = null) {
   // When the internal mandrel is shown, fade the shell so the green
   // mandrel inside the opaque tube actually becomes visible.
   const mandrelShown = state.useMandrel && state.mandrelVisible3D;
+  const coatType = state.coatingType || '3lpe';
+  const coatMetal = coatType === 'bare' ? 0.72 : (coatType === 'fbe' ? 0.25 : 0.18);
+  const coatRough = coatType === 'bare' ? 0.28 : (coatType === 'fbe' ? 0.50 : 0.56);
   const pipeMaterial = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    metalness: 0.45,
-    roughness: 0.42,
+    metalness: coatMetal,
+    roughness: coatRough,
     wireframe: false,
     transparent: mandrelShown,
     opacity: mandrelShown ? 0.45 : 1.0
@@ -909,71 +915,151 @@ function update3DPipe(calc, angleOverrideDeg = null) {
   scene3D.add(capEnd);
   pipeCaps3D.push(capEnd);
 
+  // Machined 30° Bright Steel Weld Bevel Rings at Front & Rear Ends (Visual only; excluded from STL)
+  const bevelMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.92,
+    roughness: 0.18
+  });
+  const bevelLen = Math.max(0.012, Math.min(0.04, wtM * 1.4));
+  const bevelGeom = new THREE.CylinderGeometry(innerRadius, pipeRadius * 1.004, bevelLen, radialSegments, 1, true);
+  bevelGeom.rotateX(Math.PI / 2);
+
+  const bevStart = new THREE.Mesh(bevelGeom, bevelMat);
+  bevStart.position.copy(ptStart).addScaledVector(tangStart, -bevelLen * 0.42);
+  bevStart.quaternion.copy(qStart);
+  bevStart.userData.excludeFromSTL = true;
+  scene3D.add(bevStart);
+  pipeCaps3D.push(bevStart);
+
+  const bevEndGeom = new THREE.CylinderGeometry(pipeRadius * 1.004, innerRadius, bevelLen, radialSegments, 1, true);
+  bevEndGeom.rotateX(Math.PI / 2);
+  const bevEnd = new THREE.Mesh(bevEndGeom, bevelMat);
+  bevEnd.position.copy(ptEnd).addScaledVector(tangEnd, bevelLen * 0.42);
+  bevEnd.quaternion.copy(qEnd);
+  bevEnd.userData.excludeFromSTL = true;
+  scene3D.add(bevEnd);
+  pipeCaps3D.push(bevEnd);
+
+  // PC & PT 3D Reference Rings & Station Badges (Visual only; excluded from STL)
+  const makeMiniStationBadge = (label, colorHex) => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 72;
+    const x = c.getContext('2d');
+    x.fillStyle = themeIsLight ? 'rgba(248, 250, 252, 0.95)' : 'rgba(15, 23, 42, 0.92)';
+    drawCanvasRoundRect(x, 4, 4, 248, 64, 12);
+    x.fill();
+    x.strokeStyle = colorHex;
+    x.lineWidth = 4;
+    x.stroke();
+    x.fillStyle = themeIsLight ? '#0f172a' : '#f8fafc';
+    x.font = 'bold 28px monospace';
+    x.textAlign = 'center';
+    x.fillText(label, 128, 46);
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(0.95, 0.27, 1);
+    return sp;
+  };
+
+  if (totalLength > 0.1 && pipeCurve) {
+    const curveTotalLen = Math.max(1e-9, pipeCurve.getLength());
+    const uPC = Math.max(0.005, Math.min(0.995, calc.pullStartM / curveTotalLen));
+    const uPT = Math.max(0.005, Math.min(0.995, (calc.pullStartM + calc.l_bent_m) / curveTotalLen));
+    const stationConfigs = [
+      { u: uPC, label: `PC ${calc.pullStartM.toFixed(2)}m`, color: 0x10b981, hex: '#10b981' },
+      { u: uPT, label: `PT ${calc.pullEndM.toFixed(2)}m`, color: 0x06b6d4, hex: '#06b6d4' }
+    ];
+    stationConfigs.forEach((sc) => {
+      const sGeom = new THREE.TorusGeometry(pipeRadius * 1.045, Math.max(0.012, pipeRadius * 0.028), 8, animLowDetail ? 14 : 28);
+      const sMat = new THREE.MeshBasicMaterial({ color: sc.color });
+      const sRing = new THREE.Mesh(sGeom, sMat);
+      const sPt = pipeCurve.getPointAt(sc.u);
+      const sTan = pipeCurve.getTangentAt(sc.u).normalize();
+      sRing.position.copy(sPt);
+      sRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sTan);
+      sRing.userData.excludeFromSTL = true;
+      scene3D.add(sRing);
+      pipeCaps3D.push(sRing);
+
+      if (state.showDimensions) {
+        const sp = makeMiniStationBadge(sc.label, sc.hex);
+        sp.position.copy(sPt).add(new THREE.Vector3(0, pipeRadius + 0.34, 0));
+        scene3D.add(sp);
+        pipeCaps3D.push(sp);
+      }
+    });
+  }
+
   // 3D Wall Thickness Leader Dimension & Engineering Callout Sprite at Front Cut Face
   const upRef = new THREE.Vector3(0, 1, 0);
   let sideVec = new THREE.Vector3().crossVectors(tangStart, upRef).normalize();
   if (sideVec.lengthSq() < 0.001) sideVec.set(1, 0, 0);
   const normalRadial = new THREE.Vector3().crossVectors(sideVec, tangStart).normalize();
 
-  const ptInner = ptStart.clone().addScaledVector(normalRadial, innerRadius);
-  const ptOuter = ptStart.clone().addScaledVector(normalRadial, pipeRadius);
-  const ptCallout = ptStart.clone().addScaledVector(normalRadial, pipeRadius + 0.42).addScaledVector(sideVec, 0.18);
+  if (state.showDimensions) {
+    const ptInner = ptStart.clone().addScaledVector(normalRadial, innerRadius);
+    const ptOuter = ptStart.clone().addScaledVector(normalRadial, pipeRadius);
+    const ptCallout = ptStart.clone().addScaledVector(normalRadial, pipeRadius + 0.42).addScaledVector(sideVec, 0.18);
 
-  const leaderPts = [
-    ptInner.x, ptInner.y, ptInner.z,
-    ptOuter.x, ptOuter.y, ptOuter.z,
-    ptOuter.x, ptOuter.y, ptOuter.z,
-    ptCallout.x, ptCallout.y, ptCallout.z
-  ];
-  const leaderGeom = new THREE.BufferGeometry();
-  leaderGeom.setAttribute('position', new THREE.Float32BufferAttribute(leaderPts, 3));
-  const leaderMat = new THREE.LineBasicMaterial({
-    color: 0x38bdf8,
-    linewidth: 2,
-    transparent: true,
-    opacity: 0.9
-  });
-  const leaderLine = new THREE.LineSegments(leaderGeom, leaderMat);
-  scene3D.add(leaderLine);
-  pipeCaps3D.push(leaderLine);
+    const leaderPts = [
+      ptInner.x, ptInner.y, ptInner.z,
+      ptOuter.x, ptOuter.y, ptOuter.z,
+      ptOuter.x, ptOuter.y, ptOuter.z,
+      ptCallout.x, ptCallout.y, ptCallout.z
+    ];
+    const leaderGeom = new THREE.BufferGeometry();
+    leaderGeom.setAttribute('position', new THREE.Float32BufferAttribute(leaderPts, 3));
+    const leaderMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      linewidth: 2,
+      transparent: true,
+      opacity: 0.9
+    });
+    const leaderLine = new THREE.LineSegments(leaderGeom, leaderMat);
+    scene3D.add(leaderLine);
+    pipeCaps3D.push(leaderLine);
 
-  // High-DPI 2D Canvas for crisp callout badge sprite
-  const badgeCanvas = document.createElement('canvas');
-  badgeCanvas.width = 512;
-  badgeCanvas.height = 160;
-  const bCtx = badgeCanvas.getContext('2d');
-  bCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-  drawCanvasRoundRect(bCtx, 6, 6, 500, 148, 14);
-  bCtx.fill();
-  bCtx.strokeStyle = '#38bdf8';
-  bCtx.lineWidth = 4;
-  bCtx.stroke();
-  bCtx.fillStyle = '#38bdf8';
-  bCtx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-  bCtx.textAlign = 'center';
-  bCtx.fillText(`BORU ET KALINLIĞI (t)`, 256, 42);
-  bCtx.fillStyle = '#f8fafc';
-  bCtx.font = 'bold 38px system-ui, -apple-system, sans-serif';
-  bCtx.fillText(`t = ${tNom.toFixed(1)} mm`, 256, 88);
-  const idMM = Math.max(0, state.od - 2 * tNom);
-  bCtx.fillStyle = '#94a3b8';
-  bCtx.font = '600 22px system-ui, -apple-system, sans-serif';
-  bCtx.fillText(`İç Çap: ${idMM.toFixed(1)} mm · D/t: ${(state.od / tNom).toFixed(1)}`, 256, 126);
+    // High-DPI 2D Canvas for crisp theme-aware callout badge sprite
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 512;
+    badgeCanvas.height = 160;
+    const bCtx = badgeCanvas.getContext('2d');
+    bCtx.fillStyle = themeIsLight ? 'rgba(248, 250, 252, 0.95)' : 'rgba(15, 23, 42, 0.92)';
+    drawCanvasRoundRect(bCtx, 6, 6, 500, 148, 14);
+    bCtx.fill();
+    bCtx.strokeStyle = themeIsLight ? '#0284c7' : '#38bdf8';
+    bCtx.lineWidth = 4;
+    bCtx.stroke();
+    bCtx.fillStyle = themeIsLight ? '#0284c7' : '#38bdf8';
+    bCtx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.fillText(`BORU ET KALINLIĞI (t)`, 256, 42);
+    bCtx.fillStyle = themeIsLight ? '#0f172a' : '#f8fafc';
+    bCtx.font = 'bold 38px system-ui, -apple-system, sans-serif';
+    bCtx.fillText(`t = ${tNom.toFixed(1)} mm`, 256, 88);
+    const idMM = Math.max(0, state.od - 2 * tNom);
+    bCtx.fillStyle = themeIsLight ? '#475569' : '#94a3b8';
+    bCtx.font = '600 22px system-ui, -apple-system, sans-serif';
+    bCtx.fillText(`İç Çap: ${idMM.toFixed(1)} mm · D/t: ${(state.od / tNom).toFixed(1)}`, 256, 126);
 
-  const badgeTex = new THREE.CanvasTexture(badgeCanvas);
-  const badgeMat = new THREE.SpriteMaterial({
-    map: badgeTex,
-    transparent: true,
-    depthTest: false
-  });
-  const badgeSprite = new THREE.Sprite(badgeMat);
-  badgeSprite.position.copy(ptCallout).addScaledVector(normalRadial, 0.22);
-  badgeSprite.scale.set(1.5, 0.48, 1);
-  scene3D.add(badgeSprite);
-  pipeCaps3D.push(badgeSprite);
+    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    const badgeMat = new THREE.SpriteMaterial({
+      map: badgeTex,
+      transparent: true,
+      depthTest: false
+    });
+    const badgeSprite = new THREE.Sprite(badgeMat);
+    badgeSprite.position.copy(ptCallout).addScaledVector(normalRadial, 0.22);
+    badgeSprite.scale.set(1.5, 0.48, 1);
+    scene3D.add(badgeSprite);
+    pipeCaps3D.push(badgeSprite);
+  }
 
   // --- 3D Pipe Surface Stress Callouts (Extrados Çekme & İntrados Basınç) ---
-  if (r_bend > 1e-9 && odM > 0 && Math.abs(thetaRad) > 0.005 && arcCount > 2) {
+  if (state.showDimensions && r_bend > 1e-9 && odM > 0 && Math.abs(thetaRad) > 0.005 && arcCount > 2) {
     const uMid = (arcStartIndex + arcEndIndex) / (2 * Math.max(1, curvePoints.length - 1));
     const ptMidArc = pipeCurve.getPointAt(Math.max(0, Math.min(1, uMid)));
     const bDirVec = new THREE.Vector3(bendDir.x, bendDir.y, bendDir.z).normalize();
@@ -994,10 +1080,10 @@ function update3DPipe(calc, angleOverrideDeg = null) {
       sCtx.font = 'bold 22px system-ui, -apple-system, sans-serif';
       sCtx.textAlign = 'center';
       sCtx.fillText(title, 230, 36);
-      sCtx.fillStyle = '#f8fafc';
+      sCtx.fillStyle = themeIsLight ? '#0f172a' : '#f8fafc';
       sCtx.font = 'bold 36px system-ui, -apple-system, sans-serif';
       sCtx.fillText(valText, 230, 80);
-      sCtx.fillStyle = '#cbd5e1';
+      sCtx.fillStyle = themeIsLight ? '#334155' : '#cbd5e1';
       sCtx.font = '600 20px system-ui, -apple-system, sans-serif';
       sCtx.fillText(subText, 230, 116);
 
@@ -1040,8 +1126,8 @@ function update3DPipe(calc, angleOverrideDeg = null) {
       `σ ≈ +${sigMax.toFixed(0)} MPa`,
       `Maks. Gerinim: ε +${(epsMax * 100).toFixed(2)}%`,
       '#ef4444',
-      'rgba(26, 10, 10, 0.92)',
-      '#fca5a5'
+      themeIsLight ? 'rgba(254, 242, 242, 0.96)' : 'rgba(26, 10, 10, 0.92)',
+      themeIsLight ? '#b91c1c' : '#fca5a5'
     );
     extSprite.position.copy(ptExtBadge).addScaledVector(bDirVec, -0.22);
     scene3D.add(extSprite);
@@ -1059,8 +1145,8 @@ function update3DPipe(calc, angleOverrideDeg = null) {
       `σ ≈ −${sigMax.toFixed(0)} MPa`,
       `Maks. Basma: ε −${(epsMax * 100).toFixed(2)}%`,
       '#3b82f6',
-      'rgba(10, 22, 40, 0.92)',
-      '#93c5fd'
+      themeIsLight ? 'rgba(239, 246, 255, 0.96)' : 'rgba(10, 22, 40, 0.92)',
+      themeIsLight ? '#1d4ed8' : '#93c5fd'
     );
     intSprite.position.copy(ptIntBadge).addScaledVector(bDirVec, 0.22);
     scene3D.add(intSprite);
@@ -1289,14 +1375,68 @@ function buildBendingMachine(pr) {
   add(new THREE.BoxGeometry(pr * 1.2, pr * 0.6, pr * 2.2), dieMat, -pr * 1.6, -pr * 0.2, 0);
   add(new THREE.BoxGeometry(pr * 1.2, pr * 0.6, pr * 2.2), dieMat, pr * 1.6, -pr * 0.2, 0);
 
-  // Hydraulic Power Unit & Engine Pack on the side
+  // Hydraulic Power Unit, Pressure Gauge & Hoses on the side
   add(new THREE.BoxGeometry(pr * 1.5, 1.1, 1.8), ramMat, -W - pr * 1.4, groundY + 0.95, 0);
   add(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 8), dieMat, -W - pr * 1.4, groundY + 1.8, 0.4);
+  const gaugeDial = add(new THREE.CylinderGeometry(pr * 0.24, pr * 0.24, 0.06, 12), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }), -W - pr * 0.62, groundY + 1.25, 0.45);
+  gaugeDial.rotation.z = Math.PI / 2;
+
+  // Safety Hazard Stripes along upper portal crossbeam & Amber Beacon on Top
+  for (let sIdx = -2; sIdx <= 2; sIdx++) {
+    const stripeCol = sIdx % 2 === 0 ? 0xfacc15 : 0x0f172a;
+    add(new THREE.BoxGeometry((W * 2) / 5.4, pr * 0.28, pr * 1.84), new THREE.MeshStandardMaterial({ color: stripeCol, roughness: 0.45 }), sIdx * ((W * 2) / 5.2), colH - pr * 0.4, 0);
+  }
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.6,
+    roughness: 0.2
+  });
+  add(new THREE.CylinderGeometry(pr * 0.16, pr * 0.2, pr * 0.28, 12), beaconMat, W * 0.72, colH + pr * 0.35, 0);
+  const hoseCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-W - pr * 0.7, groundY + 1.45, 0),
+    new THREE.Vector3(-W * 0.9, colH * 0.5, 0.65),
+    new THREE.Vector3(-pr * 0.2, colH - pr * 1.4, 0.4)
+  ]);
+  const hoseMesh = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 16, Math.max(0.025, pr * 0.055), 8, false), dieMat);
+  group.add(hoseMesh);
 
   group.userData.ram = ram;
   group.userData.ramBaseY = pr * 1.9;
   group.userData.pr = pr;
+  group.userData.beaconMat = beaconMat;
   return group;
+}
+
+function tick3DAmbientEffects(tSec) {
+  if (machineGroup3D && machineGroup3D.userData && machineGroup3D.userData.beaconMat) {
+    machineGroup3D.userData.beaconMat.emissiveIntensity = 0.3 + 0.9 * (0.5 + 0.5 * Math.sin(tSec * 6.0));
+  }
+  if (treeBendGroup3D && treeBendGroup3D.userData) {
+    const ud = treeBendGroup3D.userData;
+    if (ud.canopyGroup) {
+      ud.canopyGroup.rotation.z = Math.sin(tSec * 1.6) * 0.025;
+      ud.canopyGroup.rotation.x = Math.cos(tSec * 1.2) * 0.015;
+    }
+    if (ud.recLedMat) {
+      ud.recLedMat.opacity = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(tSec * 5.2));
+    }
+    if (Array.isArray(ud.excBeacons)) {
+      ud.excBeacons.forEach((bMat, idx) => {
+        bMat.emissiveIntensity = 0.25 + 0.95 * (0.5 + 0.5 * Math.sin(tSec * 6.4 + idx * 1.5));
+      });
+    }
+    if (Array.isArray(ud.exhaustPuffs)) {
+      ud.exhaustPuffs.forEach((puff) => {
+        const phase = (tSec * 0.65 + puff.userData.phase) % 1;
+        puff.position.y = puff.userData.baseY + phase * 1.35;
+        puff.position.x = puff.userData.baseX - phase * 0.35;
+        const sc = 0.7 + phase * 1.6;
+        puff.scale.setScalar(sc);
+        puff.material.opacity = Math.max(0, 0.38 * (1 - phase));
+      });
+    }
+  }
 }
 
 function removeBendingMachine() {
@@ -1340,21 +1480,79 @@ function buildTreeBendScene(pr, calc) {
   const bootsMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.9 });
   const phoneBodyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.8 });
   const phoneScreenMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, emissive: 0x38bdf8, emissiveIntensity: 0.8 });
-  const recLedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const recLedMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 1 });
   const clipboardMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 });
   const paperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
+  const turfMat = new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.98 });
+  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x573b24, roughness: 0.95 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.1 });
+  const thermosMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.45 });
 
-  // 1. ANCHORED STURDY TREE (Sabit Ağaç - Boruya orantılı daha kalın gövdeli)
+  // Speech bubble helper (cached CanvasTexture update so step scrubs don't leak textures)
+  function createSpeechBubble(initL1, initL2, borderHex) {
+    const c = document.createElement('canvas');
+    c.width = 420;
+    c.height = 112;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+    sp.scale.set(1.75, 0.47, 1);
+    sp.userData = { canvas: c, lastKey: '' };
+    updateSpeechBubble(sp, initL1, initL2, borderHex);
+    return sp;
+  }
+
+  function updateSpeechBubble(sp, l1, l2, borderHex) {
+    if (!sp || !sp.userData || !sp.userData.canvas) return;
+    const key = `${l1}|${l2}|${borderHex}`;
+    if (sp.userData.lastKey === key) return;
+    sp.userData.lastKey = key;
+    const c = sp.userData.canvas;
+    const x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    x.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    drawCanvasRoundRect(x, 6, 6, 408, 96, 16);
+    x.fill();
+    x.strokeStyle = borderHex;
+    x.lineWidth = 4;
+    x.stroke();
+    x.fillStyle = '#0f172a';
+    x.font = 'bold 22px system-ui, -apple-system, sans-serif';
+    x.textAlign = 'center';
+    x.fillText(l1, 210, 42, 384);
+    x.fillStyle = '#475569';
+    x.font = '600 18px system-ui, -apple-system, sans-serif';
+    x.fillText(l2, 210, 76, 384);
+    if (sp.material && sp.material.map) sp.material.map.needsUpdate = true;
+  }
+
+  // 1. ANCHORED STURDY TREE, TURF PATCH & CLASSIC TIRE BUMPER
   const treeGroup = new THREE.Group();
   const treeR = Math.max(0.85, pr * 2.4); // substantially thicker trunk than pipe diameter
   const trunkH = Math.max(7.5, pr * 12);
   const groundY = -2.5; // Exactly at 3D ground grid level
+
+  // Turf / Dirt Patch under tree and crew
+  const turfDisc = new THREE.Mesh(new THREE.CylinderGeometry(treeR * 4.5, treeR * 4.8, 0.05, 24), turfMat);
+  turfDisc.position.set(0, groundY + 0.025, 0);
+  treeGroup.add(turfDisc);
+  const dirtDisc = new THREE.Mesh(new THREE.CylinderGeometry(treeR * 2.1, treeR * 2.3, 0.07, 18), dirtMat);
+  dirtDisc.position.set(0, groundY + 0.035, 0);
+  treeGroup.add(dirtDisc);
 
   // Trunk
   const trunkGeom = new THREE.CylinderGeometry(treeR * 0.85, treeR * 1.25, trunkH, 16);
   const trunk = new THREE.Mesh(trunkGeom, barkMat);
   trunk.position.y = trunkH / 2 + groundY;
   treeGroup.add(trunk);
+
+  // Side Branches
+  for (const [bY, bRotY, bTilt] of [[trunkH * 0.58, 0.6, 0.55], [trunkH * 0.68, -1.8, 0.6], [trunkH * 0.74, 2.5, 0.5]]) {
+    const branch = new THREE.Mesh(new THREE.CylinderGeometry(treeR * 0.2, treeR * 0.34, trunkH * 0.36, 8), barkMat);
+    branch.position.set(Math.cos(bRotY) * treeR * 0.9, groundY + bY, Math.sin(bRotY) * treeR * 0.9);
+    branch.rotation.order = 'YXZ';
+    branch.rotation.y = -bRotY;
+    branch.rotation.z = -bTilt;
+    treeGroup.add(branch);
+  }
 
   // Root flares at the base anchored into the ground
   for (let r = 0; r < 5; r++) {
@@ -1367,19 +1565,68 @@ function buildTreeBendScene(pr, calc) {
     treeGroup.add(root);
   }
 
-  // Canopy foliage spheres
-  const addCanopySphere = (rad, x, y, z, mat) => {
+  // Canopy foliage spheres grouped for gentle ambient wind sway
+  const canopyGroup = new THREE.Group();
+  canopyGroup.position.set(0, trunkH * 0.8 + groundY, 0);
+  const addCanopySphere = (rad, x, relY, z, mat) => {
     const geom = new THREE.SphereGeometry(rad, 12, 10);
     const sph = new THREE.Mesh(geom, mat);
-    sph.position.set(x, y + groundY, z);
-    treeGroup.add(sph);
+    sph.position.set(x, relY, z);
+    canopyGroup.add(sph);
   };
-  addCanopySphere(treeR * 2.6, 0, trunkH * 0.85, 0, leafMatDark);
-  addCanopySphere(treeR * 2.2, treeR * 0.9, trunkH * 0.95, treeR * 0.6, leafMatMid);
-  addCanopySphere(treeR * 2.1, -treeR * 0.8, trunkH * 0.92, -treeR * 0.6, leafMatLight);
-  addCanopySphere(treeR * 1.9, 0, trunkH * 1.15, 0, leafMatMid);
+  addCanopySphere(treeR * 2.6, 0, trunkH * 0.05, 0, leafMatDark);
+  addCanopySphere(treeR * 2.2, treeR * 0.9, trunkH * 0.15, treeR * 0.6, leafMatMid);
+  addCanopySphere(treeR * 2.1, -treeR * 0.8, trunkH * 0.12, -treeR * 0.6, leafMatLight);
+  addCanopySphere(treeR * 1.9, 0, trunkH * 0.35, 0, leafMatMid);
+  treeGroup.add(canopyGroup);
 
   group.add(treeGroup);
+
+  // Classic Truck Tire Bumper wedged between tree trunk and pipe intrados
+  const tireBumper = new THREE.Mesh(new THREE.TorusGeometry(Math.max(0.28, pr * 0.65), Math.max(0.11, pr * 0.22), 10, 20), tireMat);
+  tireBumper.position.set(0, 0, -pr - 0.18);
+  group.add(tireBumper);
+
+  // Wooden Field Warning Sign & Mini Tea Corner near crew
+  const siteSignGroup = new THREE.Group();
+  const postMat = clipboardMat;
+  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.45, 0.08), postMat);
+  postL.position.set(-0.55, 0.72, 0);
+  const postR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.45, 0.08), postMat);
+  postR.position.set(0.55, 0.72, 0);
+  siteSignGroup.add(postL, postR);
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 512;
+  signCanvas.height = 192;
+  const scCtx = signCanvas.getContext('2d');
+  scCtx.fillStyle = '#facc15';
+  scCtx.fillRect(0, 0, 512, 192);
+  scCtx.strokeStyle = '#0f172a';
+  scCtx.lineWidth = 10;
+  scCtx.strokeRect(8, 8, 496, 176);
+  scCtx.fillStyle = '#0f172a';
+  scCtx.font = 'bold 34px system-ui, sans-serif';
+  scCtx.textAlign = 'center';
+  scCtx.fillText('⚠ ALAYLI BÜKÜM SAHASI', 256, 72);
+  scCtx.fillStyle = '#b91c1c';
+  scCtx.font = 'bold 26px monospace';
+  scCtx.fillText('ASME DIŞI • GÖZ KARARI QC', 256, 128);
+  const signBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(1.45, 0.56, 0.05),
+    new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(signCanvas), roughness: 0.7 })
+  );
+  signBoard.position.set(0, 1.25, 0.03);
+  siteSignGroup.add(signBoard);
+
+  // Mini thermos & tea cup on wooden crate beside sign
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.36), postMat);
+  crate.position.set(1.05, 0.17, 0.1);
+  const thermos = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.28, 10), thermosMat);
+  thermos.position.set(1.0, 0.48, 0.1);
+  const teaGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.025, 0.09, 8), glassMat);
+  teaGlass.position.set(1.15, 0.385, 0.14);
+  siteSignGroup.add(crate, thermos, teaGlass);
+  group.add(siteSignGroup);
 
   // 2. FIELD CREW (Şantiye Ekibi - 68" / 1.72m Boy, 2/3 Gövde Oranı)
   // Shared Human Geometries
@@ -1468,10 +1715,16 @@ function buildTreeBendScene(pr, calc) {
   rightArmPivot.add(thumbMesh);
   workerGroup.add(rightArmPivot);
   workerGroup.position.set(0, groundY, 0);
+  const workerSpeech = createSpeechBubble('Az daha çek usta!', 'Göz kararı hizalıyoruz...', '#f97316');
+  workerSpeech.position.set(0, 2.05, 0);
+  workerGroup.add(workerSpeech);
   group.add(workerGroup);
 
   // B. Şantiye Kontrolörü / Mühendis (Inspector - Akıllı Telefonla Video Kaydı Alan)
   const inspectorGroup = createBaseHuman(vestLimeMat, hardHatWhiteMat);
+  const inspSpeech = createSpeechBubble('REC ● Kayıttayım abi!', 'Video açısı net', '#84cc16');
+  inspSpeech.position.set(0, 2.05, 0);
+  inspectorGroup.add(inspSpeech);
   const inspLeftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.42, 8), vestLimeMat);
   inspLeftArm.position.set(-0.14, 1.25, 0.14);
   inspLeftArm.rotation.set(Math.PI * 0.38, 0, -Math.PI * 0.22);
@@ -1565,6 +1818,10 @@ function buildTreeBendScene(pr, calc) {
   const R_reach = 5.2; // Kol uzanma mesafesi (merkezden boru kıskacı eksenine)
   const H_reach = 2.5; // Palet tabanından boru merkezine (Y=0) dikey yükseklik
 
+  const excBeacons = [];
+  const exhaustPuffs = [];
+  const smokeMatBase = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.3 });
+
   function createExcavator() {
     const exc = new THREE.Group();
 
@@ -1622,6 +1879,26 @@ function buildTreeBendScene(pr, calc) {
     const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.8, 8), darkSteelMat);
     exhaust.position.set(-1.1, 1.5, -0.65);
     upper.add(exhaust);
+
+    // Cab roof amber warning beacon + rising exhaust smoke puffs
+    const excBeaconMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.8,
+      roughness: 0.2
+    });
+    excBeacons.push(excBeaconMat);
+    const excBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 10), excBeaconMat);
+    excBeacon.position.set(0.45, 1.45, 0.65);
+    upper.add(excBeacon);
+
+    for (let pIdx = 0; pIdx < 3; pIdx++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 6), smokeMatBase.clone());
+      puff.position.set(-1.1, 1.98, -0.65);
+      puff.userData = { baseX: -1.1, baseY: 1.98, phase: pIdx / 3 };
+      upper.add(puff);
+      exhaustPuffs.push(puff);
+    }
 
     // Operator Cab
     const cab = new THREE.Group();
@@ -1728,11 +2005,17 @@ function buildTreeBendScene(pr, calc) {
   group.userData = {
     treeGroup,
     trunk,
+    canopyGroup,
+    tireBumper,
+    siteSignGroup,
     treeR,
     groundY,
     workerGroup,
+    workerSpeech,
     rightArmPivot,
     inspectorGroup,
+    inspSpeech,
+    recLedMat,
     workerTailGroup,
     workerTreeGroup,
     workerSignalGroup,
@@ -1740,6 +2023,9 @@ function buildTreeBendScene(pr, calc) {
     signalArmRPivot,
     excavatorLeft,
     excavatorRight,
+    excBeacons,
+    exhaustPuffs,
+    updateSpeechBubble,
     R_reach,
     pr
   };
@@ -1752,10 +2038,19 @@ function updateTreeBendSceneAt(calc, stepIndex) {
   const ud = treeBendGroup3D.userData;
   const pr = ud.pr;
 
-  // Sturdy tree stands anchored at (0, 0, treeZ) touching pipe intrados at (0, 0, -pr)
+  // Sturdy tree stands anchored at (0, 0, treeZ) touching pipe intrados via truck tire bumper
   const treeX = 0;
-  const treeZ = -(ud.treeR + pr);
+  const treeZ = -(ud.treeR + pr + 0.24);
+  const progress = Math.min(1, Math.max(0, (stepIndex || 0) / Math.max(1, calc.numPulls || 1)));
   ud.treeGroup.position.set(treeX, 0, treeZ);
+  ud.treeGroup.rotation.x = -progress * 0.045; // Subtle elastic flex of trunk under pipe load
+  if (ud.tireBumper) {
+    ud.tireBumper.position.set(0, 0, -pr - 0.14);
+  }
+  if (ud.siteSignGroup) {
+    ud.siteSignGroup.position.set(-3.2, ud.groundY, treeZ - ud.treeR - 0.4);
+    ud.siteSignGroup.rotation.y = 0.28;
+  }
 
   // 1. Field foreman stands safely behind the anchored tree trunk (in -Z)
   // Absolutely zero clipping with the pipe at any deflection angle
@@ -1829,6 +2124,10 @@ function updateTreeBendSceneAt(calc, stepIndex) {
       dom.badgeEasterEggThumbsUp.style.display = 'inline-block';
       dom.badgeEasterEggThumbsUp.textContent = '👷 Şantiye Ekibi: Tamamdır Usta! 👍 📱 Kayıt Alındı';
     }
+    if (ud.updateSpeechBubble && ud.workerSpeech && ud.inspSpeech) {
+      ud.updateSpeechBubble(ud.workerSpeech, 'Tamamdır usta! 👍', 'Göz kararı 10 numara oldu!', '#10b981');
+      ud.updateSpeechBubble(ud.inspSpeech, 'Kayıt tamamlandı 📱', 'Videoyu şantiye grubuna attım', '#10b981');
+    }
   } else {
     // Directing arm gestures during bending
     const wave = Math.sin((stepIndex || 1) * 1.8) * 0.35;
@@ -1839,6 +2138,11 @@ function updateTreeBendSceneAt(calc, stepIndex) {
       const sigWave = Math.sin((stepIndex || 1) * 2.4) * 0.22;
       ud.signalArmLPivot.rotation.z = Math.PI * 0.40 + sigWave;
       ud.signalArmRPivot.rotation.z = -Math.PI * 0.40 - sigWave;
+    }
+    if (ud.updateSpeechBubble && ud.workerSpeech && ud.inspSpeech) {
+      const rem = Math.max(0, (calc.numPulls || 1) - (stepIndex || 0));
+      ud.updateSpeechBubble(ud.workerSpeech, rem <= 2 ? 'Az kaldı, yavaş çek!' : 'Asıl bakalım usta!', `Kalan tahmini paso: ${rem}`, '#f97316');
+      ud.updateSpeechBubble(ud.inspSpeech, 'REC ● Kayıttayım abi!', 'Ağaç sağlam esniyor...', '#84cc16');
     }
     if (dom.badgeEasterEggThumbsUp) {
       dom.badgeEasterEggThumbsUp.style.display = 'none';
@@ -1856,6 +2160,9 @@ function enterTreeBendMode() {
   treeBendGroup3D = buildTreeBendScene(pr, calc);
   if (scene3D) scene3D.add(treeBendGroup3D);
   update3DPipe(calc);
+  if (camera3D && controls3D) {
+    set3DCameraPreset('iso');
+  }
   if (dom.btnExitTreeMode) dom.btnExitTreeMode.style.display = 'inline-block';
   if (dom.visInfoLabel) dom.visInfoLabel.textContent = '🌳 Gizli Mod: Şantiye Ağaç & Ekskavatör Bükümü (Çıkış: ESC)';
   if (dom.badgeEasterEggThumbsUp) {

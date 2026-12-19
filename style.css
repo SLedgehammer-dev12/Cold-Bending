@@ -3110,6 +3110,85 @@ body.light-theme .popover-limit {
   margin-top: 2px;
 }
 
+.equip-compare-row {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.equip-select {
+  font-size: 0.78rem;
+  padding: 6px 8px;
+}
+
+.equip-advisor-box {
+  margin-top: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--success);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.equip-advisor-box.warn {
+  border-left-color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.equip-advisor-box.fail {
+  border-left-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.equip-advisor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.equip-advisor-pressure {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.equip-advisor-msg {
+  font-size: 0.74rem;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.equip-advisor-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px dashed var(--border-color);
+  padding-top: 6px;
+}
+
+.equip-advisor-item {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.equip-advisor-item strong {
+  color: var(--text-main);
+}
+
+.equip-advisor-note {
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 /* ==========================================================================
    OFFICIAL PRINT CARD (A4 FORMAT) - Hidden in Web UI, Shown on Print
    ========================================================================== */
