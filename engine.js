@@ -512,8 +512,37 @@
     };
   }
 
+  function sanitizeCalcInputs(st) {
+    const src = (st && typeof st === 'object') ? st : {};
+    const posFinite = (v, fb, min = 1e-6) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.max(min, n) : fb;
+    };
+    const nonNegFinite = (v, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : fb;
+    };
+    return {
+      ...src,
+      od: posFinite(src.od, 914.4, 1),
+      t_nom: posFinite(src.t_nom, 14.3, 0.5),
+      ca: nonNegFinite(src.ca, 0),
+      length: posFinite(src.length, 12.0, 0.5),
+      tangent1: nonNegFinite(src.tangent1, 0),
+      tangent2: nonNegFinite(src.tangent2, 0),
+      smys: posFinite(src.smys, 485, 50),
+      designPressure: nonNegFinite(src.designPressure, 0),
+      designFactor: clampNum(src.designFactor, 0.1, 1.0, 0.72),
+      designTemp: clampNum(src.designTemp !== undefined ? src.designTemp : 20.0, -60, 260, 20.0),
+      radiusMultiplier: posFinite(src.radiusMultiplier, 30, 0.55),
+      targetAngle: clampNum(src.targetAngle, 0, 90, 10.0),
+      girthWeldDist: nonNegFinite(src.girthWeldDist, 0),
+      manualPulls: Number.isInteger(src.manualPulls) ? clampNum(src.manualPulls, 2, 60, null) : null
+    };
+  }
+
   function runCalculations(st) {
-    const state = st;
+    const state = sanitizeCalcInputs(st);
     const odM = state.od / 1000; // in meters
     const minMult = calculateMinimumBendRadiusMultiplier(state.standard, state.od, state.customCriteria);
     const selectedMult = state.radiusMultiplier;
@@ -603,7 +632,7 @@
     }
     const maxAllowOvality = stdCriteria.maxAllowOvality;
     const isOvalityCompliant = estimatedOvality <= maxAllowOvality;
-    const deltaID_mm = (estimatedOvality / 100) * (D - 2 * state.t_nom);
+    const deltaID_mm = (estimatedOvality / 100) * Math.max(0, D - 2 * state.t_nom);
 
     // Springback (Elastik Geri Yaylanma) Calculation
     // Plastic bending of thin-walled circular pipe (shape factor K = Zp/Ze = 4/pi):
@@ -721,7 +750,7 @@
     // --- Boru Ağırlığı ve Sahada Kaldırma / Rigging Yükü Hesabı (API 5L / ASME B30.20) ---
     // API 5L / ASME B36.10M standardı çelik boru ağırlık formülü:
     // w = 0.0246615 * (OD - WT) * WT (kg/m)
-    const weightPerMeterKg = 0.0246615 * (state.od - state.t_nom) * state.t_nom;
+    const weightPerMeterKg = 0.0246615 * Math.max(0, state.od - state.t_nom) * state.t_nom;
     const totalPipeWeightKg = weightPerMeterKg * state.length;
     const totalPipeWeightTon = totalPipeWeightKg / 1000;
     // Büküm makinesine boru sürme esnasında konsol ve vinç sapanı statik taşıma yükü (yaklaşık W/2):
@@ -731,8 +760,8 @@
     const minRecommendedSlingSwlTon = riggingSlingLoadTon * 1.25;
 
     // --- Büküm Makinesi Plastik Momenti & Ram Tonajı Hesabı (CRC-Evans / DMI / ASME) ---
-    const D_in_mm = D - 2 * state.t_nom;
-    const Z_p_mm3 = (Math.pow(D, 3) - Math.pow(Math.max(1, D_in_mm), 3)) / 6;
+    const D_in_mm = Math.max(0, D - 2 * state.t_nom);
+    const Z_p_mm3 = Math.max(0, (Math.pow(D, 3) - Math.pow(Math.max(1, D_in_mm), 3)) / 6);
     const plasticMomentKnm = (Z_p_mm3 * S_mpa) / 1e6;
     const dieSupportSpanM = Math.max(1.0, 2.5 * odM);
     const ramForceKn = (4 * plasticMomentKnm) / dieSupportSpanM;
@@ -1474,20 +1503,20 @@
      Bend Radius Advisor & Recommendation Engine (R = k * D)
      ========================================================================== */
   function recommendBendRadius(st, calc = null) {
-    const state = st || {};
+    const state = sanitizeCalcInputs(st);
     const c = calc || runCalculations(state);
     const stdCrit = c.stdCriteria || getStandardCriteria(state.standard, state.od, state.t_nom, state.seamType, state.customCriteria);
     const millTol = c.millTol || stdCrit.millTol;
-    const D = Number(state.od) || 0;
+    const D = state.od;
     const odM = D / 1000;
-    const tNom = Number(state.t_nom) || 0;
+    const tNom = state.t_nom;
 
     const kStd = Number(c.minMult) || 30;
     const maxThinAllowed = stdCrit.enforceMillTolThinning
       ? Math.min(tNom - c.t_min_required, millTol.minusTolMm)
       : (tNom - c.t_min_required);
-    const wallInfeasible = maxThinAllowed <= 0;
-    const kWall = wallInfeasible ? Infinity : Math.max(0, (tNom / maxThinAllowed - 1) / 2);
+    const wallInfeasible = !Number.isFinite(maxThinAllowed) || maxThinAllowed <= 0;
+    const kWall = wallInfeasible ? null : Math.max(0, (tNom / maxThinAllowed - 1) / 2);
 
     const maxOval = Number(c.maxAllowOvality || stdCrit.maxAllowOvality || 2.5);
     let kOval = 0;
@@ -1497,7 +1526,7 @@
       kOval = (6.25 * c.D_to_t) / Math.max(0.1, maxOval);
     }
 
-    const thetaRad = ((Number(state.targetAngle) || 0) * Math.PI) / 180;
+    const thetaRad = (state.targetAngle * Math.PI) / 180;
     const kMaxRaw = (c.l_arc_m > 0 && odM > 0 && thetaRad > 0) ? (c.l_arc_m / (odM * thetaRad)) : 0;
     const kMax = Number(kMaxRaw.toFixed(1));
 
@@ -1512,7 +1541,7 @@
         kMin: kStd,
         kMax,
         kStd,
-        kWall: Infinity,
+        kWall: null,
         kOval: Number(kOval.toFixed(1)),
         recommendedMult: null,
         limitingFactor: 'wall',
@@ -1588,6 +1617,132 @@
     };
   }
 
+  /* ==========================================================================
+     Topographic Slope & 3D Compound Bend Pure Calculators
+     ========================================================================== */
+  function calcSlopeDeflection(opts = {}) {
+    const mode = opts.mode === 'elevation' ? 'elevation' : 'percent';
+    if (mode === 'percent') {
+      const isDegree = opts.unit === 'degree';
+      const s1 = parseLocaleFloat(opts.slope1, 0);
+      const s2 = parseLocaleFloat(opts.slope2, 0);
+      const a1 = isDegree ? s1 : Math.atan(s1 / 100) * (180 / Math.PI);
+      const a2 = isDegree ? s2 : Math.atan(s2 / 100) * (180 / Math.PI);
+      const rawAngleDeg = Math.abs(a2 - a1);
+      const angleDeg = Math.min(90, rawAngleDeg);
+      const wasClamped = rawAngleDeg > 90;
+
+      let bendType = 'overbend';
+      let desc = 'Eğim farkı yoktur (düz doğrusal hat).';
+      if (a1 > a2) {
+        bendType = 'overbend';
+        desc = `Giriş eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° • Çıkış eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° • Eğim farkı tepe (konveks) oluşturmaktadır.`;
+      } else if (a1 < a2) {
+        bendType = 'sagbend';
+        desc = `Giriş eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° • Çıkış eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° • Eğim farkı vadi/çukur (konkav) oluşturmaktadır.`;
+      }
+      if (wasClamped) {
+        desc += ` (Ham sapma ${rawAngleDeg.toFixed(1)}° soğuk büküm üst sınırı olan 90°'ye sınırlandı.)`;
+      }
+      return { valid: true, error: null, angleDeg, rawAngleDeg, wasClamped, bendType, desc };
+    }
+
+    const kp1 = parseLocaleFloat(opts.kp1, 0);
+    const z1 = parseLocaleFloat(opts.z1, 0);
+    const kp2 = parseLocaleFloat(opts.kp2, 0);
+    const z2 = parseLocaleFloat(opts.z2, 0);
+    const kp3 = parseLocaleFloat(opts.kp3, 0);
+    const z3 = parseLocaleFloat(opts.z3, 0);
+
+    const dx1 = kp2 - kp1;
+    const dz1 = z2 - z1;
+    const dx2 = kp3 - kp2;
+    const dz2 = z3 - z2;
+
+    if (dx1 <= 1e-4 || dx2 <= 1e-4) {
+      return {
+        valid: false,
+        error: 'İstasyon (KP) değerleri artan sırada olmalıdır (KP1 < KP2 < KP3).',
+        angleDeg: 0,
+        rawAngleDeg: 0,
+        wasClamped: false,
+        bendType: 'overbend',
+        desc: 'Hatalı istasyon sırası: İstasyonlar ileri yönde kesin artan olmalıdır (KP1 < KP2 < KP3).'
+      };
+    }
+
+    const a1 = Math.atan(dz1 / dx1) * (180 / Math.PI);
+    const a2 = Math.atan(dz2 / dx2) * (180 / Math.PI);
+    const rawAngleDeg = Math.abs(a2 - a1);
+    const angleDeg = Math.min(90, rawAngleDeg);
+    const wasClamped = rawAngleDeg > 90;
+
+    let bendType = 'overbend';
+    let desc = 'İki kol aynı doğrultudadır (açı: 0°).';
+    if (a1 > a2) {
+      bendType = 'overbend';
+      desc = `1. Kol eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° (%${((dz1 / dx1) * 100).toFixed(1)}) • 2. Kol eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° (%${((dz2 / dx2) * 100).toFixed(1)}) • Tepe bükümü.`;
+    } else if (a1 < a2) {
+      bendType = 'sagbend';
+      desc = `1. Kol eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° (%${((dz1 / dx1) * 100).toFixed(1)}) • 2. Kol eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° (%${((dz2 / dx2) * 100).toFixed(1)}) • Taban/vadi bükümü.`;
+    }
+    if (wasClamped) {
+      desc += ` (Ham sapma ${rawAngleDeg.toFixed(1)}° soğuk büküm üst sınırı olan 90°'ye sınırlandı.)`;
+    }
+    return { valid: true, error: null, angleDeg, rawAngleDeg, wasClamped, bendType, desc };
+  }
+
+  function calcCompoundBend(opts = {}) {
+    const hDeg = clampNum(opts.horiAngle, 0, 85, 0);
+    const vDeg = clampNum(opts.vertAngle, 0, 85, 0);
+    const hDir = opts.horiDir === 'left' ? 'left' : 'right';
+    const vDir = opts.vertDir === 'sagbend' ? 'sagbend' : 'overbend';
+
+    const hRad = (hDeg * Math.PI) / 180;
+    const vRad = (vDeg * Math.PI) / 180;
+    const cos3D = Math.max(-1, Math.min(1, Math.cos(hRad) * Math.cos(vRad)));
+    const rawAngleDeg = (Math.acos(cos3D) * 180) / Math.PI;
+    const angleDeg = Math.min(90, rawAngleDeg);
+
+    let rollDeg = 0;
+    if (hDeg < 1e-6 && vDeg < 1e-6) {
+      rollDeg = 0;
+    } else if (hDeg < 1e-6) {
+      rollDeg = 90.0;
+    } else if (vDeg < 1e-6) {
+      rollDeg = 0.0;
+    } else {
+      rollDeg = (Math.atan2(Math.tan(vRad), Math.sin(hRad)) * 180) / Math.PI;
+    }
+
+    let bendType = 'compound';
+    if (hDeg < 0.2 && vDeg > 0.2) {
+      bendType = vDir;
+    } else if (vDeg < 0.2 && hDeg > 0.2) {
+      bendType = hDir === 'right' ? 'sidebend_right' : 'sidebend_left';
+    }
+
+    const hTxt = hDir === 'right' ? 'Sağ' : 'Sol';
+    const vTxt = vDir === 'overbend' ? 'Tepe (Overbend)' : 'Vadi (Sagbend)';
+    const badgeText = (hDeg > 0.1 && vDeg > 0.1)
+      ? `3D KOMBİNE (${hTxt} + ${vTxt})`
+      : (hDeg > 0.1 ? `YATAY BÜKÜM (${hTxt})` : `DÜŞEY BÜKÜM (${vTxt})`);
+    const desc = `Yatay: ${hDeg.toFixed(2)}° (${hDir === 'right' ? 'Sağa' : 'Sola'}), Düşey: ${vDeg.toFixed(2)}° (${vDir === 'overbend' ? 'Tepeye' : 'Vadiye'}). Boru ekseni büküm presinde yataydan ${rollDeg.toFixed(1)}° döndürülerek ${angleDeg.toFixed(2)}° bileşke açıda tek seferde bükülmelidir.`;
+
+    return {
+      horiAngle: hDeg,
+      vertAngle: vDeg,
+      horiDir: hDir,
+      vertDir: vDir,
+      angleDeg,
+      rawAngleDeg,
+      rollDeg,
+      bendType,
+      badgeText,
+      desc
+    };
+  }
+
   return {
     PRESETS,
     parseLocaleFloat,
@@ -1606,6 +1761,8 @@
     generateDXFContent,
     runSelfTestSuite,
     buildBinarySTLFromTriangles,
-    recommendBendRadius
+    recommendBendRadius,
+    calcSlopeDeflection,
+    calcCompoundBend
   };
 });

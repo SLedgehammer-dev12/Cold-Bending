@@ -135,17 +135,17 @@
     }
     const now = new Date().toISOString();
     const id = record.id || generateId();
-    const existing = await getBendRecord(id);
-    const toSave = cloneData({
-      ...record,
-      id,
-      schemaVersion: SCHEMA_VERSION,
-      createdAt: (existing && existing.createdAt) || record.createdAt || now,
-      updatedAt: now
-    });
 
     const db = await openDB();
     if (!db) {
+      const existing = memoryStore.get(id);
+      const toSave = cloneData({
+        ...record,
+        id,
+        schemaVersion: SCHEMA_VERSION,
+        createdAt: (existing && existing.createdAt) || record.createdAt || now,
+        updatedAt: now
+      });
       memoryStore.set(id, toSave);
       return cloneData(toSave);
     }
@@ -154,9 +154,23 @@
       try {
         const tx = db.transaction([STORE_NAME], 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        store.put(toSave);
-        tx.oncomplete = () => resolve(cloneData(toSave));
+        let savedRecord = null;
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const existing = getReq.result;
+          savedRecord = cloneData({
+            ...record,
+            id,
+            schemaVersion: SCHEMA_VERSION,
+            createdAt: (existing && existing.createdAt) || record.createdAt || now,
+            updatedAt: now
+          });
+          store.put(savedRecord);
+        };
+        getReq.onerror = () => reject(getReq.error || new Error('Veritabanı okuma hatası.'));
+        tx.oncomplete = () => resolve(cloneData(savedRecord));
         tx.onerror = () => reject(tx.error || new Error('Veritabanı yazma hatası.'));
+        tx.onabort = () => reject(tx.error || new Error('Veritabanı işlemi iptal edildi.'));
       } catch (err) {
         reject(err);
       }
@@ -186,9 +200,11 @@
   function applyFilterAndSort(rows, filter = {}) {
     const q = String(filter.query || '').trim().toLowerCase();
     const verdict = filter.verdict || 'all';
+    const projectName = filter.projectName || 'all';
 
     return rows
       .filter((r) => {
+        if (projectName && projectName !== 'all' && String(r.projectName || '') !== projectName) return false;
         if (verdict === 'pass' && !r.overallPass) return false;
         if (verdict === 'fail' && r.overallPass) return false;
         if (!q) return true;
@@ -205,6 +221,49 @@
         return haystack.includes(q);
       })
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  }
+
+  function getProjectNames(records) {
+    const set = new Set();
+    (records || []).forEach((r) => {
+      const name = String((r && r.projectName) || '').trim();
+      if (name) set.add(name);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
+  }
+
+  function summarizeBendRecords(records) {
+    const list = Array.isArray(records) ? records : [];
+    const total = list.length;
+    let passCount = 0;
+    let failCount = 0;
+    let asBuiltDone = 0;
+    let asBuiltPass = 0;
+    list.forEach((r) => {
+      if (r && r.overallPass) passCount += 1;
+      else failCount += 1;
+      const ab = r && r.asBuiltStatus;
+      if (ab === 'pass' || ab === 'warn' || ab === 'fail') {
+        asBuiltDone += 1;
+        if (ab === 'pass') asBuiltPass += 1;
+      }
+    });
+    const asBuiltPct = total > 0 ? Math.round((asBuiltDone / total) * 100) : 0;
+    return { total, passCount, failCount, asBuiltDone, asBuiltPass, asBuiltPct };
+  }
+
+  function findDuplicatePipeRecord(records, pipeNo, projectName = '', excludeId = null) {
+    const normPipe = String(pipeNo || '').trim().toLowerCase();
+    if (!normPipe) return null;
+    const normProj = String(projectName || '').trim().toLowerCase();
+    for (const r of (records || [])) {
+      if (!r || r.id === excludeId) continue;
+      const rPipe = String(r.pipeNo || '').trim().toLowerCase();
+      if (rPipe !== normPipe) continue;
+      if (normProj && String(r.projectName || '').trim().toLowerCase() !== normProj) continue;
+      return r;
+    }
+    return null;
   }
 
   async function listBendRecords(filter = {}) {
@@ -286,17 +345,61 @@
 
   async function importRecordsBulk(records) {
     if (!Array.isArray(records)) return { imported: 0, skipped: 0 };
-    let imported = 0;
+    const valid = [];
     let skipped = 0;
     for (const rec of records) {
       if (!rec || typeof rec !== 'object' || !rec.state || typeof rec.state !== 'object') {
         skipped += 1;
-        continue;
+      } else {
+        valid.push(rec);
       }
-      await saveBendRecord(rec);
-      imported += 1;
     }
-    return { imported, skipped };
+    if (valid.length === 0) return { imported: 0, skipped };
+
+    const now = new Date().toISOString();
+    const db = await openDB();
+    if (!db) {
+      valid.forEach((rec) => {
+        const id = rec.id || generateId();
+        const existing = memoryStore.get(id);
+        const toSave = cloneData({
+          ...rec,
+          id,
+          schemaVersion: SCHEMA_VERSION,
+          createdAt: (existing && existing.createdAt) || rec.createdAt || now,
+          updatedAt: now
+        });
+        memoryStore.set(id, toSave);
+      });
+      return { imported: valid.length, skipped };
+    }
+
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction([STORE_NAME], 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        valid.forEach((rec) => {
+          const id = rec.id || generateId();
+          const getReq = store.get(id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result;
+            const toSave = cloneData({
+              ...rec,
+              id,
+              schemaVersion: SCHEMA_VERSION,
+              createdAt: (existing && existing.createdAt) || rec.createdAt || now,
+              updatedAt: now
+            });
+            store.put(toSave);
+          };
+        });
+        tx.oncomplete = () => resolve({ imported: valid.length, skipped });
+        tx.onerror = () => reject(tx.error || new Error('Toplu içe aktarma veritabanı hatası.'));
+        tx.onabort = () => reject(tx.error || new Error('Toplu içe aktarma işlemi iptal edildi.'));
+      } catch (err) {
+        reject(err);
+      }
+    });
   }
 
   function buildBendLogCSV(records, csvCellFn) {
@@ -376,6 +479,9 @@
     exportDatabasePayload,
     parseDatabasePayload,
     importRecordsBulk,
-    buildBendLogCSV
+    buildBendLogCSV,
+    getProjectNames,
+    summarizeBendRecords,
+    findDuplicatePipeRecord
   };
 });

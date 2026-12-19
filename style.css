@@ -2971,6 +2971,41 @@ body.light-theme .popover-limit {
   color: var(--danger);
 }
 
+.bendlog-kpi-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.bendlog-kpi-chip {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+}
+
+.bendlog-kpi-chip.pass {
+  border-color: var(--success);
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.bendlog-kpi-chip.fail {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.bendlog-kpi-chip.info {
+  border-color: var(--accent-blue);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent-blue);
+}
+
 .bendlog-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2980,11 +3015,15 @@ body.light-theme .popover-limit {
 }
 
 .bendlog-search {
-  flex: 1 1 220px;
+  flex: 1 1 190px;
+}
+
+.bendlog-project-filter {
+  flex: 0 1 190px;
 }
 
 .bendlog-verdict-filter {
-  flex: 0 0 155px;
+  flex: 0 0 145px;
 }
 
 .bendlog-table-wrap {
@@ -3086,7 +3125,9 @@ body.light-theme .popover-limit {
 
   .app-header,
   .sidebar-panel,
-  .content-panel {
+  .content-panel,
+  .modal-backdrop,
+  .app-toast {
     display: none !important;
   }
 
@@ -3190,6 +3231,33 @@ body.light-theme .popover-limit {
     display: block;
   }
 
+  .print-3d-card {
+    border: 1px solid #333333;
+    margin-bottom: 12px;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print-3d-card[hidden] {
+    display: none !important;
+  }
+
+  .print-3d-wrap {
+    padding: 6px 10px;
+    background: #ffffff;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  #prt3DImage {
+    max-width: 100%;
+    max-height: 58mm;
+    height: auto;
+    border: 1px solid #cbd5e1;
+    display: block;
+  }
+
   #prtPullsTable {
     font-size: 7.5pt;
   }
@@ -3243,4 +3311,41 @@ body.light-theme .popover-limit {
     size: A4 portrait;
     margin: 10mm;
   }
+}
+
+.app-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 10500;
+  max-width: 380px;
+  padding: 11px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: var(--shadow-lg);
+}
+
+.app-toast[hidden] {
+  display: none !important;
+}
+
+.app-toast.pass {
+  border-left: 4px solid var(--success);
+}
+
+.app-toast.warn {
+  border-left: 4px solid var(--warning);
+}
+
+.app-toast.fail {
+  border-left: 4px solid var(--danger);
+}
+
+.app-toast.info {
+  border-left: 4px solid var(--accent-blue);
 }

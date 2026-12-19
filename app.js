@@ -319,6 +319,7 @@ const dom = {
   btn3dResetCam: document.getElementById('btn3dResetCam'),
   btn3dFullscreen: document.getElementById('btn3dFullscreen'),
   btn3dSnapshot: document.getElementById('btn3dSnapshot'),
+  btn3dPrintAttach: document.getElementById('btn3dPrintAttach'),
   btn3dExportSTL: document.getElementById('btn3dExportSTL'),
   btn3dAutoRotate: document.getElementById('btn3dAutoRotate'),
   btn3dToggleMandrel: document.getElementById('btn3dToggleMandrel'),
@@ -365,7 +366,9 @@ const dom = {
   btnCloseBendLogModal: document.getElementById('btnCloseBendLogModal'),
   btnCloseBendLogModalX: document.getElementById('btnCloseBendLogModalX'),
   bendLogStatusBar: document.getElementById('bendLogStatusBar'),
+  bendLogKpiBar: document.getElementById('bendLogKpiBar'),
   inpBendLogSearch: document.getElementById('inpBendLogSearch'),
+  selBendLogProject: document.getElementById('selBendLogProject'),
   selBendLogVerdict: document.getElementById('selBendLogVerdict'),
   btnSaveCurrentBend: document.getElementById('btnSaveCurrentBend'),
   btnSaveAsNewBend: document.getElementById('btnSaveAsNewBend'),
@@ -464,13 +467,54 @@ const dom = {
   prtAsBuiltStatusRipple: document.getElementById('prtAsBuiltStatusRipple'),
   prtAsBuiltMeta: document.getElementById('prtAsBuiltMeta'),
   prtAsBuiltFinalVerdict: document.getElementById('prtAsBuiltFinalVerdict'),
+  prt3DCard: document.getElementById('prt3DCard'),
+  prt3DImage: document.getElementById('prt3DImage'),
 
-  // Global Verdict Banner
+  // Global Verdict Banner & Toast
   masterVerdict: document.getElementById('masterVerdict'),
   masterVerdictTitle: document.getElementById('masterVerdictTitle'),
   masterVerdictSub: document.getElementById('masterVerdictSub'),
-  masterVerdictCount: document.getElementById('masterVerdictCount')
+  masterVerdictCount: document.getElementById('masterVerdictCount'),
+  appToast: document.getElementById('appToast')
 };
+
+let toastTimerId = null;
+
+function showToast(message, tone = 'info', durationMs = 4500) {
+  if (!dom.appToast) return;
+  dom.appToast.className = `app-toast ${tone || 'info'}`;
+  dom.appToast.textContent = String(message || '');
+  dom.appToast.hidden = false;
+  if (toastTimerId) clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => {
+    if (dom.appToast) dom.appToast.hidden = true;
+    toastTimerId = null;
+  }, Math.max(1500, durationMs));
+}
+
+const modalReturnFocus = new WeakMap();
+
+function openModalAccessible(backdropEl) {
+  if (!backdropEl) return;
+  if (document.activeElement && document.activeElement instanceof HTMLElement) {
+    modalReturnFocus.set(backdropEl, document.activeElement);
+  }
+  backdropEl.hidden = false;
+  const card = backdropEl.querySelector('.modal-card');
+  if (card && typeof card.focus === 'function') {
+    setTimeout(() => card.focus(), 0);
+  }
+}
+
+function closeModalAccessible(backdropEl) {
+  if (!backdropEl) return;
+  backdropEl.hidden = true;
+  const opener = modalReturnFocus.get(backdropEl);
+  if (opener && opener.isConnected && typeof opener.focus === 'function') {
+    opener.focus();
+  }
+  modalReturnFocus.delete(backdropEl);
+}
 
 // Pure Calculation & Standards Engine (loaded via <script src="engine.js"> before app.js)
 const {
@@ -485,7 +529,9 @@ const {
   parseColdBendJSON,
   runSelfTestSuite,
   buildBinarySTLFromTriangles,
-  recommendBendRadius
+  recommendBendRadius,
+  calcSlopeDeflection,
+  calcCompoundBend
 } = window.ColdBendEngine;
 
 let lastRecommendedRadiusMult = null;
@@ -1019,14 +1065,16 @@ function exportPullsToCSV(calc) {
     ? `3D Bileşik Büküm (Roll: ${(state.compoundRollAngle || 0).toFixed(1)}°, Yatay: ${(state.compoundHoriAngle || 0).toFixed(2)}°, Düşey: ${(state.compoundVertAngle || 0).toFixed(2)}°)`
     : state.bendType;
   rows.push(csvRow(['Büküm Tipi', bendTypeCsv, '', 'Kaynak Dikiş Yönü', `${state.clockPos} Saat (${state.seamAngle}°)`, '', '', '']));
-  rows.push(csvRow(['Hedef Büküm Açısı', `${state.targetAngle.toFixed(2)}°`, '', 'Elastik Geri Yaylanma', `${calc.springbackDeg.toFixed(2)}°`, '', '', '']));
+  rows.push(csvRow(['Hedef Büküm Açısı', `${state.targetAngle.toFixed(2)}° (Tek Boru Kapasite: ≤ ${calc.theta_max_deg.toFixed(1)}°)`, '', 'Elastik Geri Yaylanma', `${calc.springbackDeg.toFixed(2)}°`, '', '', '']));
   rows.push(csvRow(['Hidrolik Makine Açısı', `${calc.machineAngleDeg.toFixed(2)}°`, '', 'Büküm Yarıçapı (R)', `${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`, '', '', '']));
+  const radAdvCsv = recommendBendRadius(state, calc);
+  rows.push(csvRow(['Yarıçap Öneri Analizi', `${radAdvCsv.badge} [${radAdvCsv.kMin}D - ${radAdvCsv.kMax.toFixed(1)}D]`, '', 'Önerilen Çarpan', radAdvCsv.recommendedMult ? `${radAdvCsv.recommendedMult}D` : 'YETERSİZ', '', '', '']));
   rows.push(csvRow(['Toplam Boru Boyu', `${state.length.toFixed(2)} m`, '', 'Büküm Yayı Boyu', `${calc.l_bent_m.toFixed(2)} m`, '', '', '']));
   rows.push(csvRow(['Birim Boru Ağırlığı', `${calc.weightPerMeterKg.toFixed(1)} kg/m`, '', 'Toplam Boru Ağırlığı', `${calc.totalPipeWeightTon.toFixed(2)} Ton (${Math.round(calc.totalPipeWeightKg)} kg)`, '', '', '']));
   rows.push(csvRow(['Rigging Sapan Yükü', `~${calc.riggingSlingLoadTon.toFixed(2)} Ton / Sapan`, '', 'Önerilen Min. Sapan SWL', `${calc.minRecommendedSlingSwlTon.toFixed(2)} Ton (DAF=1.25)`, '', '', '']));
   rows.push(csvRow(['Ön Düzlük (Lt1)', `${state.tangent1.toFixed(2)} m (Min: ${calc.minClampingLenM.toFixed(2)} m)`, '', 'Arka Düzlük (Lt2)', `${calc.l_t2_actual.toFixed(2)} m (${calc.isClampingSafe ? 'KABUL' : 'RET'})`, '', '', '']));
   rows.push(csvRow(['Büküm Başlangıcı (PC)', `${calc.pullStartM.toFixed(3)} m`, '', 'Büküm Bitişi (PT)', `${calc.pullEndM.toFixed(3)} m`, '', '', '']));
-  rows.push(csvRow(['Toplam Paso Sayısı', `${calc.numPulls}`, '', 'Paso Başı İlerleme', `${(calc.pullStepPitch * 1000).toFixed(0)} mm`, '', '', '']));
+  rows.push(csvRow(['Toplam Paso Sayısı', `${calc.numPulls}`, '', 'Paso Başı İlerleme', `${(calc.pullStepPitch * 1000).toFixed(0)} mm${calc.isPullPitchTight ? ' (DAR PASO <150mm!)' : ''}`, '', '', '']));
   rows.push(csvRow(['İç Mandrel Durumu', state.useMandrel ? 'Kilitli (Mandrel Devrede)' : 'Mandrelsiz Pres', '', 'Tasarım Basıncı / Sıcaklık', `${state.designPressure} bar / ${state.designTemp}°C (F=${state.designFactor}, T=${calc.T_temp.toFixed(3)})`, '', '', '']));
   const csvMinWallNote = calc.stdCriteria.enforceMillTolThinning
     ? `${calc.t_extrados.toFixed(2)} mm (Min Tasarım: ${calc.t_min_design.toFixed(2)} mm, API 5L Üretim Tol: -${calc.millTol.minusTolMm.toFixed(2)} mm, Gerekli: ${calc.t_min_required.toFixed(2)} mm)`
@@ -1136,6 +1184,7 @@ function exportPullsToJSON(calc) {
     bendDesign: {
       bendType: state.bendType,
       targetAngle_deg: state.targetAngle,
+      maxAllowableAngle_deg: Number(calc.theta_max_deg.toFixed(2)),
       compoundDetails: state.bendType === 'compound' ? {
         horizontalAngle_deg: state.compoundHoriAngle,
         horizontalDirection: state.compoundHoriDir,
@@ -1147,6 +1196,10 @@ function exportPullsToJSON(calc) {
       machineAngle_deg: Number(calc.machineAngleDeg.toFixed(2)),
       radiusMultiplier: state.radiusMultiplier,
       bendRadius_m: Number(calc.r_bend_m.toFixed(2)),
+      radiusAdvisor: (() => {
+        const adv = recommendBendRadius(state, calc);
+        return { status: adv.status, kMin: adv.kMin, kMax: adv.kMax, recommendedMult: adv.recommendedMult };
+      })(),
       arcLength_m: Number(calc.l_bent_m.toFixed(2)),
       frontTangent_m: state.tangent1,
       rearTangentDesign_m: state.tangent2,
@@ -1194,6 +1247,7 @@ function exportPullsToJSON(calc) {
     pullSchedule: {
       totalPulls: calc.numPulls,
       pitch_mm: Math.round(calc.pullStepPitch * 1000),
+      isPullPitchTight: Boolean(calc.isPullPitchTight),
       anglePerPull_deg: Number(calc.pullAnglePerStep.toFixed(2)),
       netAnglePerPull_deg: Number(calc.netAnglePerStep.toFixed(2)),
       steps: pullsList
@@ -1215,7 +1269,7 @@ function importProjectFromJSON(file) {
       const parsed = JSON.parse(e.target.result);
       const normalized = parseColdBendJSON(parsed);
       if (!normalized || typeof normalized !== 'object') {
-        alert('Geçersiz JSON dosyası: ColdBend Pro proje formatı bulunamadı.');
+        showToast('Geçersiz JSON dosyası: ColdBend Pro proje formatı bulunamadı.', 'fail', 5500);
         return;
       }
       restoreState(normalized);
@@ -1224,8 +1278,9 @@ function importProjectFromJSON(file) {
       if (dom.visInfoLabel) {
         dom.visInfoLabel.textContent = `Proje Yüklendi: ${state.projectName || state.pipeNo || 'ColdBend'}`;
       }
+      showToast(`Proje yüklendi: ${state.projectName || state.pipeNo || 'ColdBend'}`, 'pass');
     } catch (err) {
-      alert('Dosya okuma hatası: ' + (err.message || 'Geçersiz JSON'));
+      showToast('Dosya okuma hatası: ' + (err.message || 'Geçersiz JSON'), 'fail', 5500);
     }
   };
   reader.readAsText(file);
@@ -1248,8 +1303,21 @@ function export2DToSVG() {
   const clone = dom.svgBend2D.cloneNode(true);
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-  clone.setAttribute('width', '1000');
-  clone.setAttribute('height', '550');
+  clone.setAttribute('viewBox', `0 0 ${svg2DState.baseW} ${svg2DState.baseH}`);
+  clone.setAttribute('width', String(svg2DState.baseW));
+  clone.setAttribute('height', String(svg2DState.baseH));
+
+  const isLight = document.body.classList.contains('light-theme');
+  const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  bgRect.setAttribute('x', '0');
+  bgRect.setAttribute('y', '0');
+  bgRect.setAttribute('width', String(svg2DState.baseW));
+  bgRect.setAttribute('height', String(svg2DState.baseH));
+  bgRect.setAttribute('fill', isLight ? '#f8fafc' : '#0b0f19');
+  const defs = clone.querySelector('defs');
+  if (defs && defs.nextSibling) clone.insertBefore(bgRect, defs.nextSibling);
+  else clone.insertBefore(bgRect, clone.firstChild);
+
   const svgString = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
   const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
   const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
@@ -1890,178 +1958,7 @@ function drawSvgText(g, x, y, text, fill, fontSize, fontFamily, fontWeight = 'no
   g.appendChild(txt);
 }
 
-/* ==========================================================================
-   3D WebGL Pipe Visualization (Mathematically Continuous C1 Curve)
-   ========================================================================== */
-
-let scene3D, camera3D, renderer3D, controls3D, gridHelper3D, lightRig3D;
-let pipeCenter3D = null; // pipe midpoint, applied to orbit target on tab switch only
-// Single home framing for the 3D view (opening view; resets re-fit distance)
-const CAM_HOME_POS = [0, 7, 18];
-let pipeMesh3D = null;
-let pipeInnerMesh3D = null;
-let pipeCaps3D = [];
-let mandrelMesh3D = null;
-let seamLine3D = null;
-let girthWeldMesh3D = null;
-let pullMarkers3D = [];
-let bendCurve3D = null; // { curve, len } of the last built 3D pipe
-let machineGroup3D = null;
-let treeBendGroup3D = null;
-let secretKeyBuffer = '';
-let animLowDetail = false;
-const bendAnim = { active: false, playing: false, step: 0, total: 0, done: 0, timer: null };
-const ANIM_PRESS_MS = 380;
-const ANIM_GAP_MS = 220;
-// Long pull lists play faster so a full run stays watchable (~12 s max)
-function animStepInterval(total) {
-  return Math.min(ANIM_PRESS_MS + ANIM_GAP_MS, Math.max(150, Math.round(12000 / Math.max(1, total))));
-}
-let is3DInitialized = false;
-let is3DContextLost = false;
-let resizeObserver3D = null;
-
-function disposeObject3D(root) {
-  if (!root) return;
-  if (scene3D) scene3D.remove(root);
-  const geometries = new Set();
-  const materials = new Set();
-  const textures = new Set();
-  const collect = (obj) => {
-    if (obj.geometry) geometries.add(obj.geometry);
-    const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
-    mats.forEach((mt) => {
-      if (!mt) return;
-      materials.add(mt);
-      if (mt.map) textures.add(mt.map);
-    });
-  };
-  if (typeof root.traverse === 'function') root.traverse(collect);
-  else collect(root);
-  textures.forEach((t) => { if (t && typeof t.dispose === 'function') t.dispose(); });
-  materials.forEach((m) => { if (m && typeof m.dispose === 'function') m.dispose(); });
-  geometries.forEach((g) => { if (g && typeof g.dispose === 'function') g.dispose(); });
-}
-
-function update3DGrid(isLight) {
-  if (!scene3D) return;
-  if (gridHelper3D) {
-    disposeObject3D(gridHelper3D);
-    gridHelper3D = null;
-  }
-  const c1 = isLight ? 0x94a3b8 : 0x1e293b;
-  const c2 = isLight ? 0xcbd5e1 : 0x111827;
-  // Grid follows the pipe length so long joints stay on a reference floor
-  const gridSize = Math.ceil((state.length + 8) / 2) * 2;
-  gridHelper3D = new THREE.GridHelper(gridSize, gridSize, c1, c2);
-  gridHelper3D.position.y = -2.5;
-  scene3D.add(gridHelper3D);
-}
-
-// Theme-reactive 3D light rig: keeps the pipe readable on both dark and
-// light backgrounds (static lights washed out in light theme, looked flat in dark).
-function tune3DLights(isLight) {
-  if (!scene3D || !lightRig3D) return;
-  const { ambient, key, rim, hemi } = lightRig3D;
-  if (isLight) {
-    scene3D.background = new THREE.Color(0xf1f5f9);
-    ambient.intensity = 0.55;
-    ambient.color.set(0xffffff);
-    key.intensity = 1.15;
-    key.color.set(0xfff7ed);
-    rim.intensity = 0.35;
-    rim.color.set(0xbae6fd);
-    hemi.intensity = 0.45;
-    hemi.color.set(0xffffff);
-    hemi.groundColor.set(0x94a3b8);
-    if (renderer3D) renderer3D.toneMappingExposure = 1.0;
-  } else {
-    scene3D.background = new THREE.Color(0x090d16);
-    ambient.intensity = 0.75;
-    ambient.color.set(0xdbeafe);
-    key.intensity = 1.0;
-    key.color.set(0x7dd3fc);
-    rim.intensity = 0.55;
-    rim.color.set(0xfbbf24);
-    hemi.intensity = 0.5;
-    hemi.color.set(0x8ab4ff);
-    hemi.groundColor.set(0x0b0f19);
-    if (renderer3D) renderer3D.toneMappingExposure = 1.12;
-  }
-}
-
-let currentCameraPreset = 'iso';
-
-function updateCameraPresetUI(presetName) {
-  currentCameraPreset = presetName;
-  const map = {
-    iso: dom.btnCamIso,
-    top: dom.btnCamTop,
-    side: dom.btnCamSide,
-    front: dom.btnCamFront
-  };
-  Object.keys(map).forEach((k) => {
-    const btn = map[k];
-    if (btn) {
-      if (k === presetName) btn.classList.add('active');
-      else btn.classList.remove('active');
-    }
-  });
-}
-
-function set3DCameraPreset(presetName) {
-  if (!camera3D || !controls3D) return;
-  const w = (dom.container3D && dom.container3D.clientWidth) || 800;
-  const h = (dom.container3D && dom.container3D.clientHeight) || 480;
-  const tanV = Math.tan((camera3D.fov * Math.PI) / 360);
-  const dist = Math.max(10, (state.length / 2 + 2.5) / (tanV * (w / h)));
-  const c = pipeCenter3D || { x: 0, y: 0, z: 0 };
-
-  camera3D.up.set(0, 1, 0);
-
-  if (presetName === 'top') {
-    // Üstten (Plan Görünümü): Kuşbakışı Z aşağı, X sağa
-    camera3D.up.set(0, 0, -1);
-    controls3D.target.set(c.x, c.y, c.z);
-    camera3D.position.set(c.x, c.y + dist * 1.15, c.z);
-  } else if (presetName === 'side') {
-    // Yandan (Profil / Kavis Görünümü): Y yukarı, X sağa
-    controls3D.target.set(c.x, c.y, c.z);
-    camera3D.position.set(c.x, c.y, c.z + dist * 1.15);
-  } else if (presetName === 'front') {
-    // Önden (Boru Ağzı / Kesit Görünümü): Boru ön ağzına doğru bakış
-    const frontPt = bendCurve3D && bendCurve3D.curve ? bendCurve3D.curve.getPointAt(0) : { x: -state.length / 2, y: 0, z: 0 };
-    controls3D.target.set(frontPt.x, frontPt.y, frontPt.z);
-    const closeDist = Math.max(3.2, (state.od / 1000) * 4.8);
-    camera3D.position.set(frontPt.x - closeDist, frontPt.y + closeDist * 0.22, frontPt.z);
-  } else {
-    // İzometrik (Varsayılan 3D)
-    controls3D.target.set(c.x, c.y, c.z);
-    const dir = new THREE.Vector3(1, 0.45, 1).normalize();
-    camera3D.position.copy(controls3D.target).addScaledVector(dir, dist);
-  }
-
-  controls3D.update();
-  camera3D.updateProjectionMatrix();
-  updateCameraPresetUI(presetName);
-}
-
-// Fit the camera distance to the pipe length along the current view
-// direction (orientation is preserved; only framing is corrected).
-function frameCameraToPipe() {
-  if (!camera3D || !controls3D) return;
-  const w = (dom.container3D && dom.container3D.clientWidth) || 800;
-  const h = (dom.container3D && dom.container3D.clientHeight) || 480;
-  const tanV = Math.tan((camera3D.fov * Math.PI) / 360);
-  const dist = Math.max(10, (state.length / 2 + 2.5) / (tanV * (w / h)));
-  const c = pipeCenter3D || { x: 0, y: 0, z: 0 };
-  controls3D.target.set(c.x, c.y, c.z);
-  const dir = new THREE.Vector3().subVectors(camera3D.position, controls3D.target);
-  if (dir.lengthSq() < 1e-6) dir.set(0, 0.4, 1);
-  dir.normalize();
-  camera3D.position.copy(controls3D.target).addScaledVector(dir, dist);
-  controls3D.update();
-}
+/* 3D WebGL engine, animation and CAD export live in viewer3d.js */
 
 function applyTheme(themeName) {
   state.theme = themeName;
@@ -2089,1854 +1986,6 @@ function applyTheme(themeName) {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', isLight ? '#f8fafc' : '#0b0f19');
   render2DSketch(runCalculations());
-}
-
-function init3DScene() {
-  if (is3DInitialized) return;
-  
-  const container = dom.container3D;
-  const width = container.clientWidth || 800;
-  const height = container.clientHeight || 480;
-  
-  if (typeof THREE === 'undefined') {
-    dom.loading3D.innerHTML = '<span>Three.js kütüphanesi yüklenemedi.</span>';
-    return;
-  }
-  
-  const isLight = document.body.classList.contains('light-theme');
-  scene3D = new THREE.Scene();
-  scene3D.background = new THREE.Color(isLight ? 0xf8fafc : 0x090d16);
-  
-  // Camera setup
-  camera3D = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
-  camera3D.position.set(...CAM_HOME_POS);
-  
-  // Renderer setup (may throw when WebGL is unavailable)
-  try {
-    renderer3D = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-  } catch (err) {
-    dom.loading3D.innerHTML = '<span>WebGL başlatılamadı — 3D görünüm kullanılamıyor.</span>';
-    return;
-  }
-  renderer3D.setSize(width, height);
-  renderer3D.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer3D.shadowMap.enabled = false;
-  renderer3D.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer3D.domElement.style.display = 'block';
-  container.appendChild(renderer3D.domElement);
-  // The wrapper already carries role="img" + label; hide the raw canvas
-  renderer3D.domElement.setAttribute('aria-hidden', 'true');
-
-  // WebGL Context Loss / Restore Recovery
-  renderer3D.domElement.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    is3DContextLost = true;
-    if (dom.loading3D) {
-      dom.loading3D.style.display = 'flex';
-      dom.loading3D.textContent = 'WebGL grafik bağlamı geçici olarak kesildi — yeniden yükleniyor…';
-    }
-  });
-  renderer3D.domElement.addEventListener('webglcontextrestored', () => {
-    is3DContextLost = false;
-    if (dom.loading3D) dom.loading3D.style.display = 'none';
-    onWindowResize3D();
-    if (dom.view3D && dom.view3D.classList.contains('active')) {
-      update3DPipe(runCalculations());
-    }
-  });
-  
-  // OrbitControls
-  if (typeof THREE.OrbitControls !== 'undefined') {
-    controls3D = new THREE.OrbitControls(camera3D, renderer3D.domElement);
-    controls3D.enableDamping = true;
-    controls3D.dampingFactor = 0.05;
-    controls3D.maxDistance = 50;
-    controls3D.minDistance = 3;
-    controls3D.target.set(0, 0, 0);
-    controls3D.autoRotate = false;
-    controls3D.autoRotateSpeed = 2.0;
-
-    // Only allow wheel zoom in 3D canvas when Ctrl or Cmd is held (or pinch-zoom);
-    // otherwise allow the mouse roller to scroll the page naturally without trapping the user
-    renderer3D.domElement.addEventListener('wheel', (e) => {
-      controls3D.enableZoom = Boolean(e.ctrlKey || e.metaKey);
-    }, { capture: true, passive: true });
-  }
-  
-  // Lighting (theme-reactive rig; tuned per theme by tune3DLights)
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
-  scene3D.add(ambientLight);
-
-  const dirLight1 = new THREE.DirectionalLight(0x38bdf8, 0.9);
-  dirLight1.position.set(10, 20, 15);
-  scene3D.add(dirLight1);
-
-  const dirLight2 = new THREE.DirectionalLight(0xffffff, 0.4);
-  dirLight2.position.set(-15, -10, -10);
-  scene3D.add(dirLight2);
-
-  const hemiLight = new THREE.HemisphereLight(0x8ab4ff, 0x0b0f19, 0.5);
-  hemiLight.position.set(0, 12, 0);
-  scene3D.add(hemiLight);
-
-  lightRig3D = { ambient: ambientLight, key: dirLight1, rim: dirLight2, hemi: hemiLight };
-  tune3DLights(isLight);
-  
-  // Floor Reference Grid
-  update3DGrid(isLight);
-  
-  dom.loading3D.style.display = 'none';
-  is3DInitialized = true;
-  
-  // Animation Loop (skips GPU work while the 3D tab is hidden or context lost)
-  function animate() {
-    requestAnimationFrame(animate);
-    if (is3DContextLost || document.hidden || !dom.view3D.classList.contains('active')) return;
-    if (controls3D) controls3D.update();
-    renderer3D.render(scene3D, camera3D);
-  }
-  animate();
-  
-  // Resize Handlers (window + container ResizeObserver)
-  window.addEventListener('resize', onWindowResize3D);
-  if (typeof ResizeObserver !== 'undefined' && !resizeObserver3D) {
-    resizeObserver3D = new ResizeObserver(() => onWindowResize3D());
-    resizeObserver3D.observe(container);
-  }
-}
-
-function onWindowResize3D() {
-  if (!is3DInitialized || !renderer3D || is3DContextLost) return;
-  const container = dom.container3D;
-  if (!container || container.clientWidth <= 0 || container.clientHeight <= 0) return;
-  const width = container.clientWidth;
-  const height = container.clientHeight;
-  camera3D.aspect = width / height;
-  camera3D.updateProjectionMatrix();
-  renderer3D.setSize(width, height);
-}
-
-function toggle3DFullscreen() {
-  const elem = dom.container3D;
-  if (!elem) return;
-  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-    if (elem.requestFullscreen) {
-      elem.requestFullscreen();
-    } else if (elem.webkitRequestFullscreen) {
-      elem.webkitRequestFullscreen();
-    }
-  } else {
-    if (document.exitFullscreen) {
-      document.exitFullscreen();
-    } else if (document.webkitExitFullscreen) {
-      document.webkitExitFullscreen();
-    }
-  }
-}
-
-function handleFullscreenChange() {
-  const isFull = !!(document.fullscreenElement || document.webkitFullscreenElement);
-  if (dom.btn3dFullscreen) {
-    dom.btn3dFullscreen.textContent = isFull ? '✕ Küçült' : '⛶ Tam Ekran';
-    dom.btn3dFullscreen.setAttribute('aria-pressed', String(isFull));
-  }
-  setTimeout(onWindowResize3D, 60);
-}
-
-document.addEventListener('fullscreenchange', handleFullscreenChange);
-document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-
-function export3DSnapshot() {
-  if (!is3DInitialized || !renderer3D || !scene3D || !camera3D) return;
-  renderer3D.render(scene3D, camera3D);
-  const srcCanvas = renderer3D.domElement;
-  const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const filename = `ColdBend_3D_${safePipeNo}_${dateStr}.png`;
-
-  try {
-    const calc = runCalculations();
-    const bannerH = Math.max(76, Math.round(srcCanvas.height * 0.11));
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = srcCanvas.width;
-    outCanvas.height = srcCanvas.height + bannerH;
-    const ctx = outCanvas.getContext('2d');
-    if (ctx) {
-      const isLight = document.body.classList.contains('light-theme');
-      ctx.drawImage(srcCanvas, 0, 0);
-      ctx.fillStyle = isLight ? '#f8fafc' : '#0b0f19';
-      ctx.fillRect(0, srcCanvas.height, outCanvas.width, bannerH);
-      ctx.strokeStyle = calc.overallPass ? '#10b981' : '#ef4444';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, srcCanvas.height);
-      ctx.lineTo(outCanvas.width, srcCanvas.height);
-      ctx.stroke();
-
-      const pad = Math.max(16, Math.round(outCanvas.width * 0.018));
-      const fTitle = Math.max(13, Math.round(bannerH * 0.23));
-      const fSub = Math.max(11, Math.round(bannerH * 0.19));
-      ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-      ctx.font = `700 ${fTitle}px system-ui, -apple-system, sans-serif`;
-      ctx.fillText(
-        `${state.projectName || 'ColdBend Pro'} • ${state.chainageKP || '-'} • Boru: ${state.pipeNo || '-'} (${state.npsLabel} / ${state.od}×${state.t_nom} mm)`,
-        pad,
-        srcCanvas.height + Math.round(bannerH * 0.42)
-      );
-
-      ctx.fillStyle = isLight ? '#334155' : '#94a3b8';
-      ctx.font = `600 ${fSub}px monospace`;
-      ctx.fillText(
-        `Hedef: ${state.targetAngle.toFixed(2)}° | Makine: ${calc.machineAngleDeg.toFixed(2)}° | R: ${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D) | ${calc.numPulls} Paso | ${calc.stdCriteria.badgeName}`,
-        pad,
-        srcCanvas.height + Math.round(bannerH * 0.78)
-      );
-
-      const badgeW = Math.max(140, Math.round(outCanvas.width * 0.14));
-      const badgeH = Math.round(bannerH * 0.56);
-      const bx = outCanvas.width - badgeW - pad;
-      const by = srcCanvas.height + Math.round((bannerH - badgeH) / 2);
-      ctx.fillStyle = calc.overallPass ? '#10b981' : '#ef4444';
-      ctx.fillRect(bx, by, badgeW, badgeH);
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.font = `800 ${fTitle}px system-ui, -apple-system, sans-serif`;
-      ctx.fillText(calc.overallPass ? 'KABUL' : 'RET', bx + badgeW / 2, by + Math.round(badgeH * 0.48));
-      ctx.font = `600 ${Math.max(10, fSub - 2)}px monospace`;
-      ctx.fillText(`v${APP_VERSION} • ${dateStr}`, bx + badgeW / 2, by + Math.round(badgeH * 0.82));
-
-      outCanvas.toBlob((blob) => { if (blob) triggerDownload(blob, filename); }, 'image/png');
-      return;
-    }
-  } catch (err) {
-    /* fallback to raw WebGL canvas */
-  }
-
-  srcCanvas.toBlob((blob) => {
-    if (blob) triggerDownload(blob, filename);
-  }, 'image/png');
-}
-
-function extractTrianglesFromObject3D(obj, scale = 1000) {
-  const triangles = [];
-  if (!obj || typeof THREE === 'undefined') return triangles;
-  obj.updateMatrixWorld(true);
-  const va = new THREE.Vector3();
-  const vb = new THREE.Vector3();
-  const vc = new THREE.Vector3();
-
-  obj.traverse((child) => {
-    if (!child.isMesh || !child.geometry) return;
-    const geom = child.geometry;
-    const pos = geom.attributes && geom.attributes.position;
-    if (!pos) return;
-    const mat = child.matrixWorld;
-    const idx = geom.index;
-
-    const pushTri = (ia, ib, ic) => {
-      va.fromBufferAttribute(pos, ia).applyMatrix4(mat).multiplyScalar(scale);
-      vb.fromBufferAttribute(pos, ib).applyMatrix4(mat).multiplyScalar(scale);
-      vc.fromBufferAttribute(pos, ic).applyMatrix4(mat).multiplyScalar(scale);
-      triangles.push([va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z]);
-    };
-
-    if (idx) {
-      for (let i = 0; i + 2 < idx.count; i += 3) {
-        pushTri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
-      }
-    } else {
-      for (let i = 0; i + 2 < pos.count; i += 3) {
-        pushTri(i, i + 1, i + 2);
-      }
-    }
-  });
-
-  return triangles;
-}
-
-function export3DToSTL() {
-  if (!is3DInitialized || !pipeMesh3D) return;
-  const targets = [pipeMesh3D, pipeInnerMesh3D, ...(pipeCaps3D || [])].filter((m) => m && m.isMesh);
-  const triangles = [];
-  targets.forEach((m) => {
-    triangles.push(...extractTrianglesFromObject3D(m, 1000));
-  });
-  if (triangles.length === 0) return;
-
-  const safePipeNo = (state.pipeNo || 'Boru').toString().replace(/[^a-zA-Z0-9_\-]/g, '_');
-  const dateStr = new Date().toISOString().slice(0, 10);
-  const header = `ColdBend Pro v${APP_VERSION} | ${safePipeNo} | OD ${state.od}mm | ${state.targetAngle.toFixed(1)}deg`;
-  const stlBytes = buildBinarySTLFromTriangles(triangles, header);
-  const blob = new Blob([stlBytes], { type: 'application/octet-stream' });
-  triggerDownload(blob, `ColdBend_3D_CAD_${safePipeNo}_${dateStr}.stl`);
-}
-
-function toggle3DAutoRotate() {
-  if (!controls3D) return;
-  controls3D.autoRotate = !controls3D.autoRotate;
-  if (dom.btn3dAutoRotate) {
-    dom.btn3dAutoRotate.setAttribute('aria-pressed', String(controls3D.autoRotate));
-    dom.btn3dAutoRotate.classList.toggle('active', controls3D.autoRotate);
-    dom.btn3dAutoRotate.textContent = controls3D.autoRotate ? '⏸ Döndürmeyi Durdur' : '🔄 360° Döndür';
-  }
-}
-
-function update3DPipe(calc, angleOverrideDeg = null) {
-  if (!is3DInitialized) {
-    if (dom.view3D.classList.contains('active')) {
-      init3DScene();
-    } else {
-      return;
-    }
-  }
-  if (!is3DInitialized || !scene3D || typeof THREE === 'undefined') return;
-
-  // Perf: skip rebuild while 3D tab is hidden.
-  // Tab switch (tab3D handler) already calls update3DPipe after activating view3D.
-  if (!dom.view3D.classList.contains('active')) return;
-  
-  // Free GPU buffers of the previous rebuild (slider drags rebuild often)
-  disposeObject3D(pipeMesh3D);
-  disposeObject3D(pipeInnerMesh3D);
-  disposeObject3D(mandrelMesh3D);
-  disposeObject3D(seamLine3D);
-  disposeObject3D(girthWeldMesh3D);
-  (pipeCaps3D || []).forEach(disposeObject3D);
-  pipeCaps3D = [];
-  (pullMarkers3D || []).forEach(disposeObject3D);
-  pullMarkers3D = [];
-  pipeMesh3D = pipeInnerMesh3D = mandrelMesh3D = seamLine3D = girthWeldMesh3D = null;
-  
-  // Geometry parameters
-  const totalLength = state.length;
-  const t1 = state.tangent1;
-  const t2 = state.tangent2;
-  // Manual inputs reshape the model: bend zone starts at the pull start
-  // (centered when Lt1 == Lt2); rear straight fills the realized length.
-  const pbStart = calc.pullStartM;
-  const r_bend = calc.r_bend_m;
-  const thetaRad = ((angleOverrideDeg != null ? angleOverrideDeg : state.targetAngle) * Math.PI) / 180;
-  const t2draw3D = Math.max(t2, state.length - pbStart - r_bend * thetaRad);
-
-  // Pipe outer radius in 3D coordinate units (1m = 1 unit)
-  const pipeRadius = (state.od / 1000) / 2;
-  
-  // Center the overall pipe symmetrically around origin (0, 0, 0)
-  const startX = -totalLength / 2;
-  
-  // Mathematically Continuous C1 Curve Points
-  const curvePoints = [];
-  let arcStartIndex = 0;
-  let arcEndIndex = 0;
-  let x_pc = 0;
-  let pt_last = null;
-  const activeBendType = state.isTreeBendMode ? 'sidebend_right' : state.bendType;
-
-  const isFeedThrough = bendAnim.active || state.isTreeBendMode;
-
-  if (isFeedThrough) {
-    // KINEMATIC REALISM: Stationary Bending Machine / Fixed Tree at (0,0,0) & Feed-Through Pipe
-    // Pipe feeds from -X into machine die / tree contact at (0,0,0). Bent arc emerges into +X, +Z.
-    const kStep = state.isTreeBendMode && !bendAnim.active
-      ? calc.numPulls
-      : Math.max(1, Math.min(calc.numPulls, bendAnim.step || 1));
-    const s_k = pbStart + kStep * calc.pullStepPitch; // distance from front tip to active pull station
-    const l_arc_k = kStep * calc.pullStepPitch;       // realized bent arc length so far
-    const l_rear = Math.max(0, totalLength - s_k);    // unbent tail behind the die
-
-    // Tangent direction vectors at arc exit
-    let dirX = Math.cos(thetaRad);
-    let dirY = 0;
-    let dirZ = 0;
-    if (activeBendType === 'overbend') {
-      dirY = Math.sin(thetaRad);
-    } else if (activeBendType === 'sagbend') {
-      dirY = -Math.sin(thetaRad);
-    } else if (activeBendType === 'sidebend_right') {
-      dirZ = Math.sin(thetaRad);
-    } else if (activeBendType === 'sidebend_left') {
-      dirZ = -Math.sin(thetaRad);
-    } else { // compound
-      const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-      const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-      const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-      dirY = Math.sin(thetaRad) * Math.sin(rollRad) * vSign;
-      dirZ = Math.sin(thetaRad) * Math.cos(rollRad) * hSign;
-    }
-
-    // Arc tip coordinate (where front tangent attaches)
-    const arcTipX = thetaRad > 1e-6 ? r_bend * Math.sin(thetaRad) : l_arc_k;
-    const arcDefl = thetaRad > 1e-6 ? r_bend * (1 - Math.cos(thetaRad)) : 0;
-    let arcTipY = 0, arcTipZ = 0;
-    if (activeBendType === 'overbend') arcTipY = arcDefl;
-    else if (activeBendType === 'sagbend') arcTipY = -arcDefl;
-    else if (activeBendType === 'sidebend_right') arcTipZ = arcDefl;
-    else if (activeBendType === 'sidebend_left') arcTipZ = -arcDefl;
-    else {
-      const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-      const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-      const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-      arcTipY = arcDefl * Math.sin(rollRad) * vSign;
-      arcTipZ = arcDefl * Math.cos(rollRad) * hSign;
-    }
-
-    // --- 1. FRONT TANGENT (from front tip s=0 to start of arc s=pbStart) ---
-    const numStepsT1 = 16;
-    for (let i = 0; i <= numStepsT1; i++) {
-      const fraction = i / numStepsT1;
-      const distFromArc = pbStart * (1 - fraction); // i=0 is front tip, i=numStepsT1 is arc attachment
-      const x = arcTipX + distFromArc * dirX;
-      const y = arcTipY + distFromArc * dirY;
-      const z = arcTipZ + distFromArc * dirZ;
-      curvePoints.push(new THREE.Vector3(x, y, z));
-    }
-
-    // --- 2. BENT CIRCULAR ARC (from arc attachment down to the die at 0,0,0) ---
-    arcStartIndex = curvePoints.length - 1;
-    const numStepsArc = 40;
-    for (let i = 1; i <= numStepsArc; i++) {
-      const fraction = i / numStepsArc;
-      const phi = thetaRad * (1 - fraction); // fraction 0 is arcTip, fraction 1 is die (phi=0)
-      const dx = thetaRad > 1e-6 ? r_bend * Math.sin(phi) : l_arc_k * (1 - fraction);
-      const defl = thetaRad > 1e-6 ? r_bend * (1 - Math.cos(phi)) : 0;
-      let curX = dx;
-      let curY = 0;
-      let curZ = 0;
-      if (activeBendType === 'overbend') curY = defl;
-      else if (activeBendType === 'sagbend') curY = -defl;
-      else if (activeBendType === 'sidebend_right') curZ = defl;
-      else if (activeBendType === 'sidebend_left') curZ = -defl;
-      else {
-        const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-        const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-        const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-        curY = defl * Math.sin(rollRad) * vSign;
-        curZ = defl * Math.cos(rollRad) * hSign;
-      }
-      curvePoints.push(new THREE.Vector3(curX, curY, curZ));
-    }
-    arcEndIndex = curvePoints.length - 1; // at (0, 0, 0) die
-    pt_last = curvePoints[arcStartIndex];
-    x_pc = 0;
-
-    // --- 3. UNBENT REAR PIPE (straight line extending backwards along -X from die) ---
-    const numStepsT2 = 20;
-    for (let i = 1; i <= numStepsT2; i++) {
-      const fraction = i / numStepsT2;
-      const x = -l_rear * fraction; // extends from 0 to -l_rear
-      curvePoints.push(new THREE.Vector3(x, 0, 0));
-    }
-
-  } else {
-    // STANDARD / STATIC PIPE REPRESENTATION (Centered at startX = -totalLength / 2)
-    // --- 1. FRONT TANGENT (Straight line along +X at Y=0, Z=0) ---
-    const numStepsT1 = 16;
-    for (let i = 0; i <= numStepsT1; i++) {
-      const fraction = i / numStepsT1;
-      const x = startX + pbStart * fraction;
-      curvePoints.push(new THREE.Vector3(x, 0, 0));
-    }
-    
-    // Point of Curvature (PC)
-    x_pc = startX + pbStart;
-    
-    // --- 2. BENT CIRCULAR ARC (Smooth C1 tangency starting at PC) ---
-    const numStepsArc = 40;
-    arcStartIndex = curvePoints.length - 1;
-    
-    for (let i = 1; i <= numStepsArc; i++) {
-      const fraction = i / numStepsArc;
-      const phi = thetaRad * fraction;
-      const dx = r_bend * Math.sin(phi);
-      const defl = r_bend * (1 - Math.cos(phi));
-      
-      let curX = x_pc + dx;
-      let curY = 0;
-      let curZ = 0;
-      
-      if (activeBendType === 'overbend') {
-        curY = defl; // Upward arch
-      } else if (activeBendType === 'sagbend') {
-        curY = -defl; // Downward dip
-      } else if (activeBendType === 'sidebend_right') {
-        curZ = defl; // Horizontal right
-      } else if (activeBendType === 'sidebend_left') {
-        curZ = -defl; // Horizontal left
-      } else { // compound
-        const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-        const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-        const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-        curY = defl * Math.sin(rollRad) * vSign;
-        curZ = defl * Math.cos(rollRad) * hSign;
-      }
-      curvePoints.push(new THREE.Vector3(curX, curY, curZ));
-    }
-    
-    arcEndIndex = curvePoints.length - 1;
-    pt_last = curvePoints[arcEndIndex];
-    
-    // --- 3. REAR TANGENT (Straight line continuing along tangent vector) ---
-    const numStepsT2 = 16;
-    let dirX = Math.cos(thetaRad);
-    let dirY = 0;
-    let dirZ = 0;
-    if (activeBendType === 'overbend') {
-      dirY = Math.sin(thetaRad);
-    } else if (activeBendType === 'sagbend') {
-      dirY = -Math.sin(thetaRad);
-    } else if (activeBendType === 'sidebend_right') {
-      dirZ = Math.sin(thetaRad);
-    } else if (activeBendType === 'sidebend_left') {
-      dirZ = -Math.sin(thetaRad);
-    } else { // compound
-      const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-      const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-      const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-      dirY = Math.sin(thetaRad) * Math.sin(rollRad) * vSign;
-      dirZ = Math.sin(thetaRad) * Math.cos(rollRad) * hSign;
-    }
-    
-    for (let i = 1; i <= numStepsT2; i++) {
-      const fraction = i / numStepsT2;
-      const x = pt_last.x + t2draw3D * fraction * dirX;
-      const y = pt_last.y + t2draw3D * fraction * dirY;
-      const z = pt_last.z + t2draw3D * fraction * dirZ;
-      curvePoints.push(new THREE.Vector3(x, y, z));
-    }
-  }
-  
-  // Build smooth 3D spline curve
-  const pipeCurve = new THREE.CatmullRomCurve3(curvePoints);
-  
-  // Tube Geometry with vertex colors for stress visualization
-  // (low detail while the bend animation rebuilds every step)
-  const tubularSegments = animLowDetail ? 56 : 140;
-  const radialSegments = animLowDetail ? 14 : 32;
-  const pipeGeom = new THREE.TubeGeometry(pipeCurve, tubularSegments, pipeRadius, radialSegments, false);
-  
-  // Fiber stress gradient (intrados/extrados): sigma = E*y/R, epsilon = y/R.
-  // q = signed fiber coordinate in [-1, +1] measured from the bend neutral
-  // plane along the deflection direction (extrados +, intrados -). Tangents
-  // stay neutral; the bend zone blends in with a smoothstep feather.
-  // (Elastic fiber theory; in reality limited by yielding — pass/fail stays
-  // with the thinning/ovality checks. Core formulas untouched.)
-  const E_MOD = 207000; // MPa, steel
-  const odM = state.od / 1000;
-  const bendDir = (() => {
-    if (activeBendType === 'overbend') return { x: 0, y: 1, z: 0 };
-    if (activeBendType === 'sagbend') return { x: 0, y: -1, z: 0 };
-    if (activeBendType === 'sidebend_right') return { x: 0, y: 0, z: 1 };
-    if (activeBendType === 'sidebend_left') return { x: 0, y: 0, z: -1 };
-    const rollRad = (state.compoundRollAngle || 45) * Math.PI / 180;
-    const vSign = state.compoundVertDir === 'sagbend' ? -1 : 1;
-    const hSign = state.compoundHoriDir === 'left' ? -1 : 1;
-    return { x: 0, y: Math.sin(rollRad) * vSign, z: Math.cos(rollRad) * hSign };
-  })();
-  const arcPts = [];
-  for (let k = arcStartIndex; k <= arcEndIndex; k++) {
-    const p = curvePoints[k];
-    arcPts.push(p.x, p.y, p.z);
-  }
-  const arcCount = arcPts.length / 3;
-  const x_arc_min = Math.min(x_pc, pt_last.x);
-  const x_arc_max = Math.max(x_pc, pt_last.x);
-  const spanX = Math.max(x_arc_max - x_arc_min, 1e-9);
-  const feather = Math.max(spanX * 0.06, 1e-9);
-  const themeIsLight = document.body.classList.contains('light-theme');
-  // Neutral steel base (theme-aware so tangents read on both backgrounds)
-  const nR = themeIsLight ? 0.40 : 0.52;
-  const nG = themeIsLight ? 0.47 : 0.59;
-  const nB = themeIsLight ? 0.56 : 0.68;
-  // Gradient poles: tension (extrados) red, compression (intrados) blue
-  const tR = 0.93, tG = 0.26, tB = 0.26;
-  const cR = 0.24, cG = 0.52, cB = 0.95;
-
-  const count = pipeGeom.attributes.position.count;
-  const colors = new Float32Array(count * 3);
-  const pos = pipeGeom.attributes.position;
-
-  for (let i = 0; i < count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-
-    // Bend-zone mask with feathered edges (0 on tangents, 1 inside arc)
-    let m = 0;
-    if (spanX > 1e-9 && vx >= x_arc_min && vx <= x_arc_max) {
-      const edge = Math.min(vx - x_arc_min, x_arc_max - vx) / feather;
-      const f = Math.min(1, edge);
-      m = f * f * (3 - 2 * f);
-    }
-
-    let q = 0;
-    if (m > 0 && arcCount > 0 && pipeRadius > 1e-12) {
-      // Nearest arc centerline point -> radial fiber direction
-      let best = Infinity, bx = 0, by = 0, bz = 0;
-      for (let a = 0; a < arcCount; a++) {
-        const dx = vx - arcPts[a * 3];
-        const dy = vy - arcPts[a * 3 + 1];
-        const dz = vz - arcPts[a * 3 + 2];
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < best) { best = d2; bx = dx; by = dy; bz = dz; }
-      }
-      q = - (bx * bendDir.x + by * bendDir.y + bz * bendDir.z) / pipeRadius;
-      if (q > 1) q = 1;
-      else if (q < -1) q = -1;
-      q *= m;
-    }
-
-    const mag = Math.pow(Math.abs(q), 0.8);
-    if (q >= 0) {
-      colors[i * 3] = nR + (tR - nR) * mag;
-      colors[i * 3 + 1] = nG + (tG - nG) * mag;
-      colors[i * 3 + 2] = nB + (tB - nB) * mag;
-    } else {
-      colors[i * 3] = nR + (cR - nR) * mag;
-      colors[i * 3 + 1] = nG + (cG - nG) * mag;
-      colors[i * 3 + 2] = nB + (cB - nB) * mag;
-    }
-  }
-  pipeGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-  // Extreme fiber values for the 3D legend and 3D surface callouts (elastic theory)
-  let epsMax = 0, sigMax = 0;
-  if (r_bend > 1e-9 && odM > 0) {
-    epsMax = (odM / 2) / r_bend; // strain at outer fiber
-    sigMax = E_MOD * epsMax;     // MPa, elastic fiber stress
-    const extTxt = `ε +${(epsMax * 100).toFixed(2)}% · σ ≈ +${sigMax.toFixed(0)} MPa`;
-    const intTxt = `ε −${(epsMax * 100).toFixed(2)}% · σ ≈ −${sigMax.toFixed(0)} MPa`;
-    if (dom.legend3DValueExt) dom.legend3DValueExt.textContent = spanX > 1e-9 ? extTxt : '—';
-    if (dom.legend3DValueInt) dom.legend3DValueInt.textContent = spanX > 1e-9 ? intTxt : '—';
-  } else {
-    if (dom.legend3DValueExt) dom.legend3DValueExt.textContent = '—';
-    if (dom.legend3DValueInt) dom.legend3DValueInt.textContent = '—';
-  }
-
-  // Helper for cross-browser canvas rounded rectangles
-  const drawCanvasRoundRect = (ctx, x, y, w, h, r) => {
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(x, y, w, h, r);
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
-    }
-  };
-
-  const tNom = state.t_nom || 14.3;
-
-  // Update wall thickness display in legend
-  if (dom.legend3DValueWt) {
-    const idVal = Math.max(0, state.od - 2 * tNom);
-    const dtVal = tNom > 0 ? (state.od / tNom).toFixed(1) : '—';
-    dom.legend3DValueWt.textContent = `t ${tNom.toFixed(1)} mm · ID ${idVal.toFixed(1)} mm (D/t: ${dtVal})`;
-  }
-
-  // When the internal mandrel is shown, fade the shell so the green
-  // mandrel inside the opaque tube actually becomes visible.
-  const mandrelShown = state.useMandrel && state.mandrelVisible3D;
-  const pipeMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    metalness: 0.45,
-    roughness: 0.42,
-    wireframe: false,
-    transparent: mandrelShown,
-    opacity: mandrelShown ? 0.45 : 1.0
-  });
-  
-  pipeMesh3D = new THREE.Mesh(pipeGeom, pipeMaterial);
-  scene3D.add(pipeMesh3D);
-
-  // --- Real Hollow Pipe Geometry: Inner Bore Tube & Annular Wall End Caps ---
-  const wtM = tNom / 1000;
-  const innerRadius = Math.max(0.001, pipeRadius - wtM);
-  const pipeInnerGeom = new THREE.TubeGeometry(pipeCurve, tubularSegments, innerRadius, radialSegments, false);
-  const pipeInnerMat = new THREE.MeshStandardMaterial({
-    color: themeIsLight ? 0x1e293b : 0x0f172a,
-    metalness: 0.65,
-    roughness: 0.55,
-    side: THREE.BackSide,
-    transparent: mandrelShown,
-    opacity: mandrelShown ? 0.30 : 1.0
-  });
-  pipeInnerMesh3D = new THREE.Mesh(pipeInnerGeom, pipeInnerMat);
-  scene3D.add(pipeInnerMesh3D);
-
-  // Annular Cut Faces at both pipe ends (front u=0 and rear u=1)
-  const endFaceMat = new THREE.MeshStandardMaterial({
-    color: themeIsLight ? 0x475569 : 0x334155,
-    metalness: 0.8,
-    roughness: 0.32,
-    side: THREE.DoubleSide
-  });
-
-  const ptStart = pipeCurve.getPointAt(0);
-  const tangStart = pipeCurve.getTangentAt(0).normalize();
-  const ringGeomStart = new THREE.RingGeometry(innerRadius, pipeRadius, radialSegments);
-  const qStart = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangStart);
-  const capStart = new THREE.Mesh(ringGeomStart, endFaceMat);
-  capStart.position.copy(ptStart);
-  capStart.quaternion.copy(qStart);
-  scene3D.add(capStart);
-  pipeCaps3D.push(capStart);
-
-  const ptEnd = pipeCurve.getPointAt(1);
-  const tangEnd = pipeCurve.getTangentAt(1).normalize();
-  const ringGeomEnd = new THREE.RingGeometry(innerRadius, pipeRadius, radialSegments);
-  const qEnd = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangEnd);
-  const capEnd = new THREE.Mesh(ringGeomEnd, endFaceMat);
-  capEnd.position.copy(ptEnd);
-  capEnd.quaternion.copy(qEnd);
-  scene3D.add(capEnd);
-  pipeCaps3D.push(capEnd);
-
-  // 3D Wall Thickness Leader Dimension & Engineering Callout Sprite at Front Cut Face
-  const upRef = new THREE.Vector3(0, 1, 0);
-  let sideVec = new THREE.Vector3().crossVectors(tangStart, upRef).normalize();
-  if (sideVec.lengthSq() < 0.001) sideVec.set(1, 0, 0);
-  const normalRadial = new THREE.Vector3().crossVectors(sideVec, tangStart).normalize();
-
-  const ptInner = ptStart.clone().addScaledVector(normalRadial, innerRadius);
-  const ptOuter = ptStart.clone().addScaledVector(normalRadial, pipeRadius);
-  const ptCallout = ptStart.clone().addScaledVector(normalRadial, pipeRadius + 0.42).addScaledVector(sideVec, 0.18);
-
-  const leaderPts = [
-    ptInner.x, ptInner.y, ptInner.z,
-    ptOuter.x, ptOuter.y, ptOuter.z,
-    ptOuter.x, ptOuter.y, ptOuter.z,
-    ptCallout.x, ptCallout.y, ptCallout.z
-  ];
-  const leaderGeom = new THREE.BufferGeometry();
-  leaderGeom.setAttribute('position', new THREE.Float32BufferAttribute(leaderPts, 3));
-  const leaderMat = new THREE.LineBasicMaterial({
-    color: 0x38bdf8,
-    linewidth: 2,
-    transparent: true,
-    opacity: 0.9
-  });
-  const leaderLine = new THREE.LineSegments(leaderGeom, leaderMat);
-  scene3D.add(leaderLine);
-  pipeCaps3D.push(leaderLine);
-
-  // High-DPI 2D Canvas for crisp callout badge sprite
-  const badgeCanvas = document.createElement('canvas');
-  badgeCanvas.width = 512;
-  badgeCanvas.height = 160;
-  const bCtx = badgeCanvas.getContext('2d');
-  bCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-  drawCanvasRoundRect(bCtx, 6, 6, 500, 148, 14);
-  bCtx.fill();
-  bCtx.strokeStyle = '#38bdf8';
-  bCtx.lineWidth = 4;
-  bCtx.stroke();
-  bCtx.fillStyle = '#38bdf8';
-  bCtx.font = 'bold 26px system-ui, -apple-system, sans-serif';
-  bCtx.textAlign = 'center';
-  bCtx.fillText(`BORU ET KALINLIĞI (t)`, 256, 42);
-  bCtx.fillStyle = '#f8fafc';
-  bCtx.font = 'bold 38px system-ui, -apple-system, sans-serif';
-  bCtx.fillText(`t = ${tNom.toFixed(1)} mm`, 256, 88);
-  const idMM = Math.max(0, state.od - 2 * tNom);
-  bCtx.fillStyle = '#94a3b8';
-  bCtx.font = '600 22px system-ui, -apple-system, sans-serif';
-  bCtx.fillText(`İç Çap: ${idMM.toFixed(1)} mm · D/t: ${(state.od / tNom).toFixed(1)}`, 256, 126);
-
-  const badgeTex = new THREE.CanvasTexture(badgeCanvas);
-  const badgeMat = new THREE.SpriteMaterial({
-    map: badgeTex,
-    transparent: true,
-    depthTest: false
-  });
-  const badgeSprite = new THREE.Sprite(badgeMat);
-  badgeSprite.position.copy(ptCallout).addScaledVector(normalRadial, 0.22);
-  badgeSprite.scale.set(1.5, 0.48, 1);
-  scene3D.add(badgeSprite);
-  pipeCaps3D.push(badgeSprite);
-
-  // --- 3D Pipe Surface Stress Callouts (Extrados Çekme & İntrados Basınç) ---
-  if (r_bend > 1e-9 && odM > 0 && Math.abs(thetaRad) > 0.005 && arcCount > 2) {
-    const uMid = (arcStartIndex + arcEndIndex) / (2 * Math.max(1, curvePoints.length - 1));
-    const ptMidArc = pipeCurve.getPointAt(Math.max(0, Math.min(1, uMid)));
-    const bDirVec = new THREE.Vector3(bendDir.x, bendDir.y, bendDir.z).normalize();
-
-    // Helper for stress callout sprite
-    const createStressBadge = (title, valText, subText, borderColor, bgColor, titleColor) => {
-      const sCanvas = document.createElement('canvas');
-      sCanvas.width = 460;
-      sCanvas.height = 140;
-      const sCtx = sCanvas.getContext('2d');
-      sCtx.fillStyle = bgColor;
-      drawCanvasRoundRect(sCtx, 6, 6, 448, 128, 14);
-      sCtx.fill();
-      sCtx.strokeStyle = borderColor;
-      sCtx.lineWidth = 4;
-      sCtx.stroke();
-      sCtx.fillStyle = titleColor;
-      sCtx.font = 'bold 22px system-ui, -apple-system, sans-serif';
-      sCtx.textAlign = 'center';
-      sCtx.fillText(title, 230, 36);
-      sCtx.fillStyle = '#f8fafc';
-      sCtx.font = 'bold 36px system-ui, -apple-system, sans-serif';
-      sCtx.fillText(valText, 230, 80);
-      sCtx.fillStyle = '#cbd5e1';
-      sCtx.font = '600 20px system-ui, -apple-system, sans-serif';
-      sCtx.fillText(subText, 230, 116);
-
-      const sTex = new THREE.CanvasTexture(sCanvas);
-      const sMat = new THREE.SpriteMaterial({ map: sTex, transparent: true, depthTest: false });
-      const sprite = new THREE.Sprite(sMat);
-      sprite.scale.set(1.4, 0.42, 1);
-      return sprite;
-    };
-
-    // Helper for leader pin line and surface anchor sphere
-    const createStressPin = (ptSurf, ptBadge, pinColor) => {
-      const pGeom = new THREE.BufferGeometry();
-      pGeom.setAttribute('position', new THREE.Float32BufferAttribute([
-        ptSurf.x, ptSurf.y, ptSurf.z,
-        ptBadge.x, ptBadge.y, ptBadge.z
-      ], 3));
-      const pMat = new THREE.LineBasicMaterial({ color: pinColor, linewidth: 2, transparent: true, opacity: 0.85 });
-      const line = new THREE.Line(pGeom, pMat);
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(0.015, pipeRadius * 0.04), 8, 8),
-        new THREE.MeshBasicMaterial({ color: pinColor })
-      );
-      dot.position.copy(ptSurf);
-      const pGroup = new THREE.Group();
-      pGroup.add(line);
-      pGroup.add(dot);
-      return pGroup;
-    };
-
-    // A. Extrados (Çekme Lif Tepe Noktası - Dış Viraj, Çekme Lifleri)
-    const ptExtSurf = ptMidArc.clone().addScaledVector(bDirVec, -pipeRadius);
-    const ptExtBadge = ptExtSurf.clone().addScaledVector(bDirVec, -0.65);
-    const extPinGroup = createStressPin(ptExtSurf, ptExtBadge, 0xef4444);
-    scene3D.add(extPinGroup);
-    pipeCaps3D.push(extPinGroup);
-
-    const extSprite = createStressBadge(
-      '🔴 EKSTRADOS (ÇEKME LİFİ)',
-      `σ ≈ +${sigMax.toFixed(0)} MPa`,
-      `Maks. Gerinim: ε +${(epsMax * 100).toFixed(2)}%`,
-      '#ef4444',
-      'rgba(26, 10, 10, 0.92)',
-      '#fca5a5'
-    );
-    extSprite.position.copy(ptExtBadge).addScaledVector(bDirVec, -0.22);
-    scene3D.add(extSprite);
-    pipeCaps3D.push(extSprite);
-
-    // B. İntrados (Basınç Lif Tepe Noktası - İç Viraj, Basma Lifleri)
-    const ptIntSurf = ptMidArc.clone().addScaledVector(bDirVec, pipeRadius);
-    const ptIntBadge = ptIntSurf.clone().addScaledVector(bDirVec, 0.65);
-    const intPinGroup = createStressPin(ptIntSurf, ptIntBadge, 0x3b82f6);
-    scene3D.add(intPinGroup);
-    pipeCaps3D.push(intPinGroup);
-
-    const intSprite = createStressBadge(
-      '🔵 İNTRADOS (BASINÇ LİFİ)',
-      `σ ≈ −${sigMax.toFixed(0)} MPa`,
-      `Maks. Basma: ε −${(epsMax * 100).toFixed(2)}%`,
-      '#3b82f6',
-      'rgba(10, 22, 40, 0.92)',
-      '#93c5fd'
-    );
-    intSprite.position.copy(ptIntBadge).addScaledVector(bDirVec, 0.22);
-    scene3D.add(intSprite);
-    pipeCaps3D.push(intSprite);
-  }
-  
-  // Internal Hydraulic Mandrel Mesh (Placed accurately inside the bent arc)
-  if (mandrelShown) {
-    const mandrelCurvePoints = [];
-    for (let i = arcStartIndex; i <= arcEndIndex; i += 2) {
-      mandrelCurvePoints.push(curvePoints[i]);
-    }
-    
-    if (mandrelCurvePoints.length > 2) {
-      const mandrelCurve = new THREE.CatmullRomCurve3(mandrelCurvePoints);
-      const mandrelGeom = new THREE.TubeGeometry(mandrelCurve, animLowDetail ? 16 : 40, pipeRadius * 0.86, 16, false);
-      const mandrelMat = new THREE.MeshStandardMaterial({
-        color: 0x10b981,
-        metalness: 0.9,
-        roughness: 0.2,
-        transparent: true,
-        opacity: 0.88
-      });
-      mandrelMesh3D = new THREE.Mesh(mandrelGeom, mandrelMat);
-      scene3D.add(mandrelMesh3D);
-    }
-  }
-  
-  // --- Dynamic 3D Weld Seam by Pipe Type (SAWH, SAWL, SMLS) & Clock Position ---
-  const clockCheck = validateClockSafety(state.bendType, state.clockPos, state.seamAngle);
-  const seamRadOffset = (clockCheck.angleDeg * Math.PI) / 180;
-  
-  if (state.seamVisible3D && state.seamType !== 'SMLS') {
-    const seamPoints = [];
-    const beadRadius = Math.max(0.012, pipeRadius * 0.032);
-    const rSurface = pipeRadius + beadRadius * 0.45; // Raised weld reinforcement bead sitting on pipe surface
-    
-    if (state.seamType === 'SAWH') {
-      // SAWH: Continuous Helical Spiral Weld Seam hugging the cylindrical pipe surface
-      const helixAngleRad = 58 * Math.PI / 180;
-      const pitch = Math.PI * (2 * pipeRadius) / Math.tan(helixAngleRad);
-      const numTurns = Math.max(1, totalLength / pitch);
-      // High sample density per turn eliminates any polygonal chord facets
-      const ptsPerTurn = animLowDetail ? 16 : 36;
-      const numSamples = Math.max(animLowDetail ? 100 : 260, Math.round(numTurns * ptsPerTurn));
-      const frames = pipeCurve.computeFrenetFrames(numSamples, false);
-      
-      for (let i = 0; i <= numSamples; i++) {
-        const u = i / numSamples;
-        const pt = pipeCurve.getPointAt(u);
-        const normal = frames.normals[i];
-        const binormal = frames.binormals[i];
-        
-        const s = u * totalLength;
-        const phi = (2 * Math.PI * s) / pitch + seamRadOffset;
-        
-        const surfaceOffset = new THREE.Vector3()
-          .addScaledVector(normal, Math.cos(phi) * rSurface)
-          .addScaledVector(binormal, Math.sin(phi) * rSurface);
-          
-        seamPoints.push(new THREE.Vector3().addVectors(pt, surfaceOffset));
-      }
-      
-      const seamCurve = new THREE.CatmullRomCurve3(seamPoints);
-      const tubularSegments = Math.max(animLowDetail ? 80 : 240, Math.round(numTurns * (animLowDetail ? 14 : 32)));
-      const seamGeom = new THREE.TubeGeometry(seamCurve, tubularSegments, beadRadius, animLowDetail ? 6 : 8, false);
-      const seamMat = new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        metalness: 0.9,
-        roughness: 0.25
-      });
-      seamLine3D = new THREE.Mesh(seamGeom, seamMat);
-      scene3D.add(seamLine3D);
-      
-    } else if (state.seamType === 'SAWL') {
-      // SAWL / HFW: Longitudinal Weld Seam along the specified clock angle
-      const numSamples = animLowDetail ? 48 : 120;
-      const frames = pipeCurve.computeFrenetFrames(numSamples, false);
-      for (let i = 0; i <= numSamples; i++) {
-        const u = i / numSamples;
-        const pt = pipeCurve.getPointAt(u);
-        const normal = frames.normals[i];
-        const binormal = frames.binormals[i];
-        
-        const surfaceOffset = new THREE.Vector3()
-          .addScaledVector(normal, Math.cos(seamRadOffset) * rSurface)
-          .addScaledVector(binormal, Math.sin(seamRadOffset) * rSurface);
-          
-        seamPoints.push(new THREE.Vector3().addVectors(pt, surfaceOffset));
-      }
-      
-      const seamCurve = new THREE.CatmullRomCurve3(seamPoints);
-      const seamGeom = new THREE.TubeGeometry(seamCurve, animLowDetail ? 40 : 100, Math.max(0.016, pipeRadius * 0.038), 8, false);
-      const seamMat = new THREE.MeshStandardMaterial({
-        color: 0xfbbf24,
-        metalness: 0.88,
-        roughness: 0.2
-      });
-      seamLine3D = new THREE.Mesh(seamGeom, seamMat);
-      scene3D.add(seamLine3D);
-    }
-  }
-  
-  // Update 3D seam button text based on seam type
-  if (dom.btn3dToggleSeam) {
-    if (state.seamType === 'SMLS') {
-      dom.btn3dToggleSeam.textContent = 'Dikişsiz Boru (SMLS)';
-    } else if (state.seamType === 'SAWH') {
-      dom.btn3dToggleSeam.textContent = `Dikiş: SAWH (${clockCheck.lblClock}) ${state.seamVisible3D ? 'Açık' : 'Kapalı'}`;
-    } else {
-      dom.btn3dToggleSeam.textContent = `Dikiş: SAWL (${clockCheck.lblClock}) ${state.seamVisible3D ? 'Açık' : 'Kapalı'}`;
-    }
-    dom.btn3dToggleSeam.setAttribute('aria-pressed', String(state.seamVisible3D));
-  }
-  
-  // --- Pull-station rings at exact table distances (same meters as tbodyPulls) ---
-  // During an animation session only completed stations are shown and the
-  // active pull is highlighted red.
-  if (calc.numPulls > 0 && pipeRadius > 0) {
-    const curveLen = Math.max(1e-9, pipeCurve.getLength());
-    const ringGeom = new THREE.TorusGeometry(pipeRadius * 1.03, Math.max(0.012, pipeRadius * 0.03), 8, animLowDetail ? 12 : 24);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const ringMatActive = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const zAxis = new THREE.Vector3(0, 0, 1);
-    for (let i = 1; i <= calc.numPulls; i++) {
-      if (bendAnim.active && i > bendAnim.step) continue;
-      const isSelected = !bendAnim.active && selectedPullIndex === i;
-      const isActivePull = (bendAnim.active && i === bendAnim.step) || isSelected;
-      const u = Math.min(1, (calc.pullStartM + calc.pullStepPitch * i) / curveLen);
-      const ring = new THREE.Mesh(ringGeom, isActivePull ? ringMatActive : ringMat);
-      if (isActivePull) ring.scale.setScalar(1.6);
-      ring.position.copy(pipeCurve.getPointAt(u));
-      ring.quaternion.setFromUnitVectors(zAxis, pipeCurve.getTangentAt(u).normalize());
-      scene3D.add(ring);
-      pullMarkers3D.push(ring);
-    }
-    if (selectedPullIndex && !bendAnim.active && machineGroup3D) {
-      placeBendingMachineAt(calc.pullStartM + calc.pullStepPitch * selectedPullIndex);
-    }
-  }
-
-  // --- Circumferential Girth Weld 3D Ring ---
-  if (state.girthWeldInBend && calc.isGwOnPipe) {
-    const uWeld = Math.max(0.001, Math.min(0.999, state.girthWeldDist / totalLength));
-    const gwGeom = new THREE.TorusGeometry(pipeRadius * 1.05, Math.max(0.022, pipeRadius * 0.05), 10, animLowDetail ? 16 : 36);
-    const gwColor = calc.isGwInArc ? 0xef4444 : 0x06b6d4; // Red if in bend zone (%100 RT), Cyan if in tangent
-    const gwMat = new THREE.MeshStandardMaterial({
-      color: gwColor,
-      roughness: 0.3,
-      metalness: 0.85,
-      emissive: gwColor,
-      emissiveIntensity: 0.45
-    });
-    girthWeldMesh3D = new THREE.Mesh(gwGeom, gwMat);
-    girthWeldMesh3D.position.copy(pipeCurve.getPointAt(uWeld));
-    const zAxis = new THREE.Vector3(0, 0, 1);
-    girthWeldMesh3D.quaternion.setFromUnitVectors(zAxis, pipeCurve.getTangentAt(uWeld).normalize());
-    scene3D.add(girthWeldMesh3D);
-  }
-
-  bendCurve3D = { curve: pipeCurve, len: pipeCurve.getLength() };
-
-  // Remember pipe center for tab-switch framing; never touch the user's
-  // live orbit target here so sidebar edits don't yank the camera.
-  const endPt = curvePoints[curvePoints.length - 1];
-  pipeCenter3D = {
-    x: (curvePoints[0].x + endPt.x) / 2,
-    y: (curvePoints[0].y + endPt.y) / 2,
-    z: (curvePoints[0].z + endPt.z) / 2
-  };
-
-  // Sync Easter Egg Scene (Tree, Worker & Excavators) if active
-  if (state.isTreeBendMode) {
-    if (!treeBendGroup3D) {
-      treeBendGroup3D = buildTreeBendScene(pipeRadius, calc);
-      scene3D.add(treeBendGroup3D);
-    }
-    updateTreeBendSceneAt(calc, bendAnim.active ? bendAnim.step : (selectedPullIndex || calc.numPulls));
-  } else if (treeBendGroup3D) {
-    removeTreeBendScene();
-  }
-}
-
-/* ==========================================================================
-   Bend Animation: stepwise 3D bending at pull stations with machine
-   ========================================================================== */
-
-// Stylized bending machine (portal press) built in local coords with the
-// pipe running along local +Z. Dimensions scale with the pipe radius.
-function buildBendingMachine(pr) {
-  const group = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.5 });
-  const ramMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.5, roughness: 0.4 });
-  const dieMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.7, roughness: 0.45 });
-  const add = (geom, mat, x, y, z) => {
-    const m = new THREE.Mesh(geom, mat);
-    m.position.set(x, y, z);
-    group.add(m);
-    return m;
-  };
-  const W = pr * 2.4;
-  const colH = pr * 7;
-  const groundY = -2.5;
-
-  // Sturdy ground skid frame (Zemin kızağı ve şasi yatağı)
-  add(new THREE.BoxGeometry(W * 2.8, 0.4, 4.2), frameMat, 0, groundY + 0.2, 0);
-  add(new THREE.BoxGeometry(0.35, 0.45, 4.8), dieMat, -W * 1.3, groundY + 0.22, 0);
-  add(new THREE.BoxGeometry(0.35, 0.45, 4.8), dieMat, W * 1.3, groundY + 0.22, 0);
-
-  // Vertical support columns down to ground
-  const legH = Math.max(0.1, -pr - (groundY + 0.4));
-  add(new THREE.BoxGeometry(pr * 1.0, legH, pr * 1.6), frameMat, -W, groundY + 0.4 + legH / 2, 0);
-  add(new THREE.BoxGeometry(pr * 1.0, legH, pr * 1.6), frameMat, W, groundY + 0.4 + legH / 2, 0);
-
-  // Upper portal press frame
-  add(new THREE.BoxGeometry(pr * 1.0, colH, pr * 1.6), frameMat, -W, colH / 2 - pr, 0);
-  add(new THREE.BoxGeometry(pr * 1.0, colH, pr * 1.6), frameMat, W, colH / 2 - pr, 0);
-  add(new THREE.BoxGeometry(W * 2 + pr, pr * 1.2, pr * 1.8), frameMat, 0, colH - pr * 0.4, 0);
-
-  // Hydraulic Ram cylinder & press shoe
-  add(new THREE.CylinderGeometry(pr * 0.8, pr * 0.8, pr * 2.2, 20), ramMat, 0, colH - pr * 2.2, 0);
-  const ram = add(new THREE.BoxGeometry(pr * 2.0, pr * 0.9, pr * 1.4), ramMat, 0, pr * 1.9, 0);
-  add(new THREE.BoxGeometry(pr * 2.0, pr * 0.7, pr * 1.4), dieMat, 0, pr * 1.0, 0);
-
-  // Bottom Stiffback & Bending Saddle Die
-  add(new THREE.BoxGeometry(pr * 1.2, pr * 0.6, pr * 2.2), dieMat, -pr * 1.6, -pr * 0.2, 0);
-  add(new THREE.BoxGeometry(pr * 1.2, pr * 0.6, pr * 2.2), dieMat, pr * 1.6, -pr * 0.2, 0);
-
-  // Hydraulic Power Unit & Engine Pack on the side
-  add(new THREE.BoxGeometry(pr * 1.5, 1.1, 1.8), ramMat, -W - pr * 1.4, groundY + 0.95, 0);
-  add(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 8), dieMat, -W - pr * 1.4, groundY + 1.8, 0.4);
-
-  group.userData.ram = ram;
-  group.userData.ramBaseY = pr * 1.9;
-  group.userData.pr = pr;
-  return group;
-}
-
-function removeBendingMachine() {
-  if (!machineGroup3D) return;
-  disposeObject3D(machineGroup3D);
-  machineGroup3D = null;
-}
-
-function removeTreeBendScene() {
-  if (!treeBendGroup3D) return;
-  disposeObject3D(treeBendGroup3D);
-  treeBendGroup3D = null;
-}
-
-/* ==========================================================================
-   Easter Egg: Old-School Tree Bend 3D Scene (Fixed Tree, Worker & Excavators)
-   ========================================================================== */
-
-function buildTreeBendScene(pr, calc) {
-  const group = new THREE.Group();
-  group.name = 'treeBendEasterEggGroup';
-
-  // Materials
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x4a2e18, roughness: 0.95, metalness: 0.05 });
-  const leafMatDark = new THREE.MeshStandardMaterial({ color: 0x1b4332, roughness: 0.8, metalness: 0.1 });
-  const leafMatMid = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.8, metalness: 0.1 });
-  const leafMatLight = new THREE.MeshStandardMaterial({ color: 0x40916c, roughness: 0.75, metalness: 0.1 });
-  const yellowExcavatorMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.4 });
-  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e242d, roughness: 0.65, metalness: 0.75 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.1, metalness: 0.95 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.1, metalness: 0.9, transparent: true, opacity: 0.75 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.8 });
-  const vestMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5, metalness: 0.1 });
-  const vestLimeMat = new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.5, metalness: 0.1 });
-  const vestBlueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.6, metalness: 0.1 });
-  const reflectiveStripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.8, emissive: 0xf8fafc, emissiveIntensity: 0.4 });
-  const hardHatMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.4 });
-  const hardHatWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.3 });
-  const hardHatOrangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.3, metalness: 0.4 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.8 });
-  const bootsMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.9 });
-  const phoneBodyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.8 });
-  const phoneScreenMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, emissive: 0x38bdf8, emissiveIntensity: 0.8 });
-  const recLedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  const clipboardMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 });
-  const paperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
-
-  // 1. ANCHORED STURDY TREE (Sabit Ağaç - Boruya orantılı daha kalın gövdeli)
-  const treeGroup = new THREE.Group();
-  const treeR = Math.max(0.85, pr * 2.4); // substantially thicker trunk than pipe diameter
-  const trunkH = Math.max(7.5, pr * 12);
-  const groundY = -2.5; // Exactly at 3D ground grid level
-
-  // Trunk
-  const trunkGeom = new THREE.CylinderGeometry(treeR * 0.85, treeR * 1.25, trunkH, 16);
-  const trunk = new THREE.Mesh(trunkGeom, barkMat);
-  trunk.position.y = trunkH / 2 + groundY;
-  treeGroup.add(trunk);
-
-  // Root flares at the base anchored into the ground
-  for (let r = 0; r < 5; r++) {
-    const rot = (r / 5) * Math.PI * 2;
-    const rootGeom = new THREE.ConeGeometry(treeR * 0.35, treeR * 1.5, 8);
-    const root = new THREE.Mesh(rootGeom, barkMat);
-    root.rotation.x = Math.PI * 0.45;
-    root.rotation.y = rot;
-    root.position.set(Math.cos(rot) * treeR * 0.95, groundY + treeR * 0.25, Math.sin(rot) * treeR * 0.95);
-    treeGroup.add(root);
-  }
-
-  // Canopy foliage spheres
-  const addCanopySphere = (rad, x, y, z, mat) => {
-    const geom = new THREE.SphereGeometry(rad, 12, 10);
-    const sph = new THREE.Mesh(geom, mat);
-    sph.position.set(x, y + groundY, z);
-    treeGroup.add(sph);
-  };
-  addCanopySphere(treeR * 2.6, 0, trunkH * 0.85, 0, leafMatDark);
-  addCanopySphere(treeR * 2.2, treeR * 0.9, trunkH * 0.95, treeR * 0.6, leafMatMid);
-  addCanopySphere(treeR * 2.1, -treeR * 0.8, trunkH * 0.92, -treeR * 0.6, leafMatLight);
-  addCanopySphere(treeR * 1.9, 0, trunkH * 1.15, 0, leafMatMid);
-
-  group.add(treeGroup);
-
-  // 2. FIELD CREW (Şantiye Ekibi - 68" / 1.72m Boy, 2/3 Gövde Oranı)
-  // Shared Human Geometries
-  const bootGeom = new THREE.BoxGeometry(0.10, 0.08, 0.22);
-  const legGeom = new THREE.CylinderGeometry(0.06, 0.065, 0.76, 8);
-  const torsoGeom = new THREE.BoxGeometry(0.25, 0.52, 0.16);
-  const stripeHGeom = new THREE.BoxGeometry(0.256, 0.05, 0.166);
-  const stripeVGeom = new THREE.BoxGeometry(0.04, 0.24, 0.166);
-  const neckGeom = new THREE.CylinderGeometry(0.045, 0.05, 0.06, 8);
-  const headGeom = new THREE.SphereGeometry(0.10, 10, 8);
-  const hatDomeGeom = new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  const hatBrimGeom = new THREE.CylinderGeometry(0.15, 0.15, 0.018, 12);
-  const armGeom = new THREE.CylinderGeometry(0.04, 0.04, 0.52, 8);
-
-  function createBaseHuman(vestMaterial, hatMaterial, pantsMaterial = pantsMat) {
-    const hGroup = new THREE.Group();
-
-    // Boots
-    const leftBoot = new THREE.Mesh(bootGeom, bootsMat);
-    leftBoot.position.set(-0.09, 0.04, 0.03);
-    hGroup.add(leftBoot);
-    const rightBoot = new THREE.Mesh(bootGeom, bootsMat);
-    rightBoot.position.set(0.09, 0.04, 0.03);
-    hGroup.add(rightBoot);
-
-    // Legs
-    const leftLeg = new THREE.Mesh(legGeom, pantsMaterial);
-    leftLeg.position.set(-0.09, 0.46, 0);
-    hGroup.add(leftLeg);
-    const rightLeg = new THREE.Mesh(legGeom, pantsMaterial);
-    rightLeg.position.set(0.09, 0.46, 0);
-    hGroup.add(rightLeg);
-
-    // Torso & Reflective Safety Vest
-    const torso = new THREE.Mesh(torsoGeom, vestMaterial);
-    torso.position.set(0, 1.10, 0);
-    hGroup.add(torso);
-
-    const stripeH = new THREE.Mesh(stripeHGeom, reflectiveStripeMat);
-    stripeH.position.set(0, 1.05, 0);
-    hGroup.add(stripeH);
-    const stripeV1 = new THREE.Mesh(stripeVGeom, reflectiveStripeMat);
-    stripeV1.position.set(-0.07, 1.22, 0);
-    hGroup.add(stripeV1);
-    const stripeV2 = new THREE.Mesh(stripeVGeom, reflectiveStripeMat);
-    stripeV2.position.set(0.07, 1.22, 0);
-    hGroup.add(stripeV2);
-
-    // Head & Hard Hat
-    const neck = new THREE.Mesh(neckGeom, skinMat);
-    neck.position.set(0, 1.39, 0);
-    hGroup.add(neck);
-    const head = new THREE.Mesh(headGeom, skinMat);
-    head.position.set(0, 1.48, 0);
-    hGroup.add(head);
-
-    const hatDome = new THREE.Mesh(hatDomeGeom, hatMaterial);
-    hatDome.position.set(0, 1.52, 0);
-    hGroup.add(hatDome);
-    const hatBrim = new THREE.Mesh(hatBrimGeom, hatMaterial);
-    hatBrim.position.set(0, 1.50, 0.02);
-    hGroup.add(hatBrim);
-
-    return hGroup;
-  }
-
-  // A. Şantiye Şefi (Foreman - Başparmak Havada / Thumbs-up)
-  const workerGroup = createBaseHuman(vestMat, hardHatMat);
-  const leftArm = new THREE.Mesh(armGeom, vestMat);
-  leftArm.position.set(-0.16, 1.08, 0);
-  leftArm.rotation.z = 0.12;
-  workerGroup.add(leftArm);
-
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.16, 1.30, 0);
-  const rightArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.48, 8), vestMat);
-  rightArmMesh.position.set(0, -0.22, 0);
-  rightArmPivot.add(rightArmMesh);
-  const fistMesh = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), skinMat);
-  fistMesh.position.set(0, -0.48, 0);
-  rightArmPivot.add(fistMesh);
-  const thumbMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.09, 6), skinMat);
-  thumbMesh.position.set(0.03, -0.44, 0.03);
-  thumbMesh.rotation.z = -0.5;
-  thumbMesh.rotation.x = -0.4;
-  rightArmPivot.add(thumbMesh);
-  workerGroup.add(rightArmPivot);
-  workerGroup.position.set(0, groundY, 0);
-  group.add(workerGroup);
-
-  // B. Şantiye Kontrolörü / Mühendis (Inspector - Akıllı Telefonla Video Kaydı Alan)
-  const inspectorGroup = createBaseHuman(vestLimeMat, hardHatWhiteMat);
-  const inspLeftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.42, 8), vestLimeMat);
-  inspLeftArm.position.set(-0.14, 1.25, 0.14);
-  inspLeftArm.rotation.set(Math.PI * 0.38, 0, -Math.PI * 0.22);
-  inspectorGroup.add(inspLeftArm);
-  const inspRightArm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.42, 8), vestLimeMat);
-  inspRightArm.position.set(0.14, 1.25, 0.14);
-  inspRightArm.rotation.set(Math.PI * 0.38, 0, Math.PI * 0.22);
-  inspectorGroup.add(inspRightArm);
-
-  // Akıllı Telefon Modeli (Yatay video kaydı duruşu, parlayan ekran & kırmızı REC ışığı)
-  const phoneHolder = new THREE.Group();
-  phoneHolder.position.set(0, 1.38, 0.30);
-  const phoneBody = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.012), phoneBodyMat);
-  phoneHolder.add(phoneBody);
-  const phoneScreen = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.065, 0.003), phoneScreenMat);
-  phoneScreen.position.set(0, 0, -0.006);
-  phoneHolder.add(phoneScreen);
-  const phoneLens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 8), darkSteelMat);
-  phoneLens.rotation.x = Math.PI / 2;
-  phoneLens.position.set(-0.04, 0.015, 0.007);
-  phoneHolder.add(phoneLens);
-  const recLed = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 6), recLedMat);
-  recLed.position.set(0.045, 0.018, 0.007);
-  phoneHolder.add(recLed);
-  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), skinMat);
-  handL.position.set(-0.075, 0, 0);
-  phoneHolder.add(handL);
-  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 6), skinMat);
-  handR.position.set(0.075, 0, 0);
-  phoneHolder.add(handR);
-  inspectorGroup.add(phoneHolder);
-  inspectorGroup.position.set(0, groundY, 0);
-  group.add(inspectorGroup);
-
-  // C. Saha İşçisi 1 (Giriş & Kaynak Dikişi Gözlemcisi)
-  const workerTailGroup = createBaseHuman(vestBlueMat, hardHatMat);
-  const tailArmL = new THREE.Mesh(armGeom, vestBlueMat);
-  tailArmL.position.set(-0.16, 1.08, 0);
-  tailArmL.rotation.z = 0.15;
-  workerTailGroup.add(tailArmL);
-  const tailArmR = new THREE.Mesh(armGeom, vestBlueMat);
-  tailArmR.position.set(0.16, 1.08, 0);
-  tailArmR.rotation.z = -0.15;
-  workerTailGroup.add(tailArmR);
-  workerTailGroup.position.set(0, groundY, 0);
-  group.add(workerTailGroup);
-
-  // D. Saha İşçisi 2 (Ağaç Temas & Deformasyon Kontrolcüsü - Elinde Kontrol Panosu)
-  const workerTreeGroup = createBaseHuman(vestMat, hardHatOrangeMat);
-  const treeArmL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.42, 8), vestMat);
-  treeArmL.position.set(-0.14, 1.18, 0.12);
-  treeArmL.rotation.set(Math.PI * 0.32, 0, -Math.PI * 0.15);
-  workerTreeGroup.add(treeArmL);
-  const treeArmR = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.42, 8), vestMat);
-  treeArmR.position.set(0.14, 1.18, 0.12);
-  treeArmR.rotation.set(Math.PI * 0.32, 0, Math.PI * 0.15);
-  workerTreeGroup.add(treeArmR);
-  const clipboardGroup = new THREE.Group();
-  clipboardGroup.position.set(0, 1.15, 0.25);
-  clipboardGroup.rotation.set(Math.PI * 0.25, 0, 0);
-  const boardMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.01), clipboardMat);
-  clipboardGroup.add(boardMesh);
-  const sheetMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.19, 0.003), paperMat);
-  sheetMesh.position.set(0, -0.01, 0.006);
-  clipboardGroup.add(sheetMesh);
-  workerTreeGroup.add(clipboardGroup);
-  workerTreeGroup.position.set(0, groundY, 0);
-  group.add(workerTreeGroup);
-
-  // E. Saha İşçisi 3 (Çekici Ekskavatör İşaretçisi / Rigger)
-  const workerSignalGroup = createBaseHuman(vestMat, hardHatMat);
-  const signalArmLPivot = new THREE.Group();
-  signalArmLPivot.position.set(-0.16, 1.30, 0);
-  const sArmL = new THREE.Mesh(armGeom, vestMat);
-  sArmL.position.set(0, 0.24, 0);
-  signalArmLPivot.add(sArmL);
-  signalArmLPivot.rotation.z = Math.PI * 0.40;
-  workerSignalGroup.add(signalArmLPivot);
-
-  const signalArmRPivot = new THREE.Group();
-  signalArmRPivot.position.set(0.16, 1.30, 0);
-  const sArmR = new THREE.Mesh(armGeom, vestMat);
-  sArmR.position.set(0, 0.24, 0);
-  signalArmRPivot.add(sArmR);
-  signalArmRPivot.rotation.z = -Math.PI * 0.40;
-  workerSignalGroup.add(signalArmRPivot);
-  workerSignalGroup.position.set(0, groundY, 0);
-  group.add(workerSignalGroup);
-
-  // 3. EXCAVATORS (CAT 330 Sınıfı Boru Hattı Ekskavatörü & Sıfır Sapmalı Boru Kıskacı)
-  const R_reach = 5.2; // Kol uzanma mesafesi (merkezden boru kıskacı eksenine)
-  const H_reach = 2.5; // Palet tabanından boru merkezine (Y=0) dikey yükseklik
-
-  function createExcavator() {
-    const exc = new THREE.Group();
-
-    // A. Undercarriage (Paletler ve Şasi)
-    const trackGeom = new THREE.BoxGeometry(4.8, 0.85, 0.62);
-    const leftTrack = new THREE.Mesh(trackGeom, darkSteelMat);
-    leftTrack.position.set(0, 0.42, -1.15);
-    exc.add(leftTrack);
-
-    const rightTrack = new THREE.Mesh(trackGeom, darkSteelMat);
-    rightTrack.position.set(0, 0.42, 1.15);
-    exc.add(rightTrack);
-
-    // Track sprockets & idlers
-    const sprocGeom = new THREE.CylinderGeometry(0.38, 0.38, 0.64, 12);
-    sprocGeom.rotateX(Math.PI / 2);
-    const sp1 = new THREE.Mesh(sprocGeom, darkSteelMat);
-    sp1.position.set(-2.2, 0.42, -1.15);
-    exc.add(sp1);
-    const sp2 = new THREE.Mesh(sprocGeom, darkSteelMat);
-    sp2.position.set(2.2, 0.42, -1.15);
-    exc.add(sp2);
-    const sp3 = new THREE.Mesh(sprocGeom, darkSteelMat);
-    sp3.position.set(-2.2, 0.42, 1.15);
-    exc.add(sp3);
-    const sp4 = new THREE.Mesh(sprocGeom, darkSteelMat);
-    sp4.position.set(2.2, 0.42, 1.15);
-    exc.add(sp4);
-
-    // Carbody & slewing ring
-    const carbody = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.45, 1.8), darkSteelMat);
-    carbody.position.set(0, 0.55, 0);
-    exc.add(carbody);
-
-    const slewingRing = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.2, 16), darkSteelMat);
-    slewingRing.position.set(0, 0.85, 0);
-    exc.add(slewingRing);
-
-    // B. Upperstructure (Gövde, Kabin, Karşı Ağırlık)
-    const upper = new THREE.Group();
-    upper.position.set(0, 0.95, 0);
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.15, 2.3), yellowExcavatorMat);
-    body.position.set(-0.25, 0.6, 0);
-    upper.add(body);
-
-    const counterweight = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.12, 2.28), darkSteelMat);
-    counterweight.position.set(-1.8, 0.6, 0);
-    upper.add(counterweight);
-
-    const chevron = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 2.1), reflectiveStripeMat);
-    chevron.position.set(-2.23, 0.55, 0);
-    upper.add(chevron);
-
-    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.8, 8), darkSteelMat);
-    exhaust.position.set(-1.1, 1.5, -0.65);
-    upper.add(exhaust);
-
-    // Operator Cab
-    const cab = new THREE.Group();
-    cab.position.set(0.45, 0.65, 0.65);
-    const cabBody = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.35, 0.92), yellowExcavatorMat);
-    cab.add(cabBody);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.95, 0.93), glassMat);
-    windshield.position.set(0.3, 0.15, 0);
-    cab.add(windshield);
-    const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, 0.94), glassMat);
-    sideWindow.position.set(-0.15, 0.2, 0);
-    cab.add(sideWindow);
-    upper.add(cab);
-
-    // C. Heavy Monoblock Boom & Chrome Hydraulic Lift Cylinders
-    const boomPivot = new THREE.Group();
-    boomPivot.position.set(0.9, 0.7, -0.2);
-
-    // Dual chrome lift cylinders
-    const cyl1 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.8, 10), darkSteelMat);
-    cyl1.position.set(-0.2, 0.5, -0.32);
-    cyl1.rotation.z = -Math.PI * 0.28;
-    boomPivot.add(cyl1);
-    const rod1 = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.3, 10), chromeMat);
-    rod1.position.set(0.4, 1.1, -0.32);
-    rod1.rotation.z = -Math.PI * 0.28;
-    boomPivot.add(rod1);
-
-    const cyl2 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.8, 10), darkSteelMat);
-    cyl2.position.set(-0.2, 0.5, 0.32);
-    cyl2.rotation.z = -Math.PI * 0.28;
-    boomPivot.add(cyl2);
-    const rod2 = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.3, 10), chromeMat);
-    rod2.position.set(0.4, 1.1, 0.32);
-    rod2.rotation.z = -Math.PI * 0.28;
-    boomPivot.add(rod2);
-
-    const boomBase = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.45, 0.4), yellowExcavatorMat);
-    boomBase.position.set(1.0, 1.1, 0);
-    boomBase.rotation.z = Math.PI * 0.26;
-    boomPivot.add(boomBase);
-
-    const boomElbow = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.4, 0.36), yellowExcavatorMat);
-    boomElbow.position.set(2.4, 1.75, 0);
-    boomElbow.rotation.z = -Math.PI * 0.12;
-    boomPivot.add(boomElbow);
-
-    upper.add(boomPivot);
-
-    // Stick / Arm
-    const stick = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.35, 0.3), yellowExcavatorMat);
-    stick.position.set(4.4, 2.05 - 0.95, -0.2);
-    stick.rotation.z = -Math.PI * 0.38;
-    upper.add(stick);
-
-    const stickCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 1.6, 8), darkSteelMat);
-    stickCyl.position.set(2.8, 2.55 - 0.95, -0.2);
-    stickCyl.rotation.z = -Math.PI * 0.18;
-    upper.add(stickCyl);
-    const stickRod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 8), chromeMat);
-    stickRod.position.set(3.6, 2.35 - 0.95, -0.2);
-    stickRod.rotation.z = -Math.PI * 0.18;
-    upper.add(stickRod);
-
-    // D. Specialized Pipeline Clamp Tool (Sıfır Sapmalı Boru Tutucu)
-    // Centered exactly at local (R_reach = 5.2, H_reach = 2.5, 0)
-    const clampGroup = new THREE.Group();
-    clampGroup.position.set(R_reach, H_reach - 0.95, 0);
-
-    const rotator = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.3, 12), darkSteelMat);
-    rotator.position.set(0, 0.25, 0);
-    clampGroup.add(rotator);
-
-    const collarGeom = new THREE.TorusGeometry(pr + 0.035, 0.045, 10, 24);
-    collarGeom.rotateY(Math.PI / 2);
-    const clampCollar = new THREE.Mesh(collarGeom, darkSteelMat);
-    clampGroup.add(clampCollar);
-
-    const jaw1 = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.08, 0.12), darkSteelMat);
-    jaw1.position.set(0, pr + 0.05, -pr * 0.7);
-    clampGroup.add(jaw1);
-    const jaw2 = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.08, 0.12), darkSteelMat);
-    jaw2.position.set(0, pr + 0.05, pr * 0.7);
-    clampGroup.add(jaw2);
-
-    upper.add(clampGroup);
-    exc.add(upper);
-
-    exc.userData = {
-      R_reach,
-      H_reach,
-      upper,
-      clampGroup
-    };
-
-    return exc;
-  }
-
-  const excavatorLeft = createExcavator();
-  const excavatorRight = createExcavator();
-  group.add(excavatorLeft);
-  group.add(excavatorRight);
-
-  group.userData = {
-    treeGroup,
-    trunk,
-    treeR,
-    groundY,
-    workerGroup,
-    rightArmPivot,
-    inspectorGroup,
-    workerTailGroup,
-    workerTreeGroup,
-    workerSignalGroup,
-    signalArmLPivot,
-    signalArmRPivot,
-    excavatorLeft,
-    excavatorRight,
-    R_reach,
-    pr
-  };
-
-  return group;
-}
-
-function updateTreeBendSceneAt(calc, stepIndex) {
-  if (!treeBendGroup3D || !treeBendGroup3D.userData) return;
-  const ud = treeBendGroup3D.userData;
-  const pr = ud.pr;
-
-  // Sturdy tree stands anchored at (0, 0, treeZ) touching pipe intrados at (0, 0, -pr)
-  const treeX = 0;
-  const treeZ = -(ud.treeR + pr);
-  ud.treeGroup.position.set(treeX, 0, treeZ);
-
-  // 1. Field foreman stands safely behind the anchored tree trunk (in -Z)
-  // Absolutely zero clipping with the pipe at any deflection angle
-  const workerZ = treeZ - ud.treeR - 1.2;
-  const workerX = 1.2;
-  ud.workerGroup.position.set(workerX, ud.groundY, workerZ);
-  ud.workerGroup.rotation.y = -Math.PI * 0.22;
-
-  // 2. Site Inspector (Şantiye Kontrolörü) recording video with phone
-  // Stands with wide unobstructed vantage point aiming smartphone directly at the tree-pipe bend zone
-  if (ud.inspectorGroup) {
-    const inspX = 3.2;
-    const inspZ = treeZ - ud.treeR - 1.4;
-    ud.inspectorGroup.position.set(inspX, ud.groundY, inspZ);
-    ud.inspectorGroup.rotation.y = Math.atan2(-inspX, -( -pr - inspZ));
-  }
-
-  // 3. Worker 2 (Ağaç / Temas Gözlemcisi) inspecting clearance on the opposite flank of the tree
-  if (ud.workerTreeGroup) {
-    const treeObsX = -1.8;
-    const treeObsZ = treeZ - ud.treeR - 0.8;
-    ud.workerTreeGroup.position.set(treeObsX, ud.groundY, treeObsZ);
-    ud.workerTreeGroup.rotation.y = Math.atan2(0 - treeObsX, -pr - treeObsZ);
-  }
-
-  // 4. Excavators and dynamic workers (Tail worker & Signaler worker)
-  if (bendCurve3D && bendCurve3D.curve) {
-    const ptStart = bendCurve3D.curve.getPointAt(0); // Front tip of pipe (emerging bent pipe)
-    const ptEnd = bendCurve3D.curve.getPointAt(1);   // Rear tip of pipe (unbent tail)
-    const tangStart = bendCurve3D.curve.getTangentAt(0).normalize();
-    const R_reach = ud.R_reach || 5.2;
-
-    // Right excavator holding pipe front (bending and pulling into +X, +Z):
-    const excFrontX = ptStart.x + R_reach * tangStart.x;
-    const excFrontZ = ptStart.z + R_reach * tangStart.z;
-    ud.excavatorRight.position.set(excFrontX, ud.groundY, excFrontZ);
-    ud.excavatorRight.rotation.y = Math.atan2(-tangStart.z, -tangStart.x);
-
-    // Left excavator holding pipe rear (feeding and supporting straight tail at -X):
-    ud.excavatorLeft.position.set(ptEnd.x - R_reach, ud.groundY, ptEnd.z);
-    ud.excavatorLeft.rotation.y = 0;
-
-    // Worker 1 (Tail / Infeed Seam Observer): stands near straight pipe tail
-    if (ud.workerTailGroup) {
-      const tailX = Math.min(-3.6, ptEnd.x + 2.4);
-      ud.workerTailGroup.position.set(tailX, ud.groundY, -1.8);
-      ud.workerTailGroup.rotation.y = Math.PI * 0.45;
-    }
-
-    // Worker 3 (Front Rigging Signaler): stands at safe lateral offset guiding front excavator operator
-    if (ud.workerSignalGroup) {
-      const sigX = ptStart.x - 2.6 * tangStart.z;
-      const sigZ = ptStart.z + 2.6 * tangStart.x;
-      ud.workerSignalGroup.position.set(sigX, ud.groundY, sigZ);
-      ud.workerSignalGroup.rotation.y = Math.atan2(excFrontX - sigX, excFrontZ - sigZ);
-    }
-  }
-
-  // Thumbs up and crew reaction logic when bend is completed!
-  const isComplete = (stepIndex >= calc.numPulls);
-  if (isComplete) {
-    // Raise arm and give prominent THUMBS UP! 👍
-    ud.rightArmPivot.rotation.x = -Math.PI * 0.52;
-    ud.rightArmPivot.rotation.y = 0.25;
-    ud.rightArmPivot.rotation.z = -0.15;
-    if (ud.signalArmLPivot && ud.signalArmRPivot) {
-      ud.signalArmLPivot.rotation.z = Math.PI * 0.18;
-      ud.signalArmRPivot.rotation.z = -Math.PI * 0.18;
-    }
-    if (dom.badgeEasterEggThumbsUp) {
-      dom.badgeEasterEggThumbsUp.style.display = 'inline-block';
-      dom.badgeEasterEggThumbsUp.textContent = '👷 Şantiye Ekibi: Tamamdır Usta! 👍 📱 Kayıt Alındı';
-    }
-  } else {
-    // Directing arm gestures during bending
-    const wave = Math.sin((stepIndex || 1) * 1.8) * 0.35;
-    ud.rightArmPivot.rotation.x = -0.45 + wave;
-    ud.rightArmPivot.rotation.y = 0.4;
-    ud.rightArmPivot.rotation.z = -0.2;
-    if (ud.signalArmLPivot && ud.signalArmRPivot) {
-      const sigWave = Math.sin((stepIndex || 1) * 2.4) * 0.22;
-      ud.signalArmLPivot.rotation.z = Math.PI * 0.40 + sigWave;
-      ud.signalArmRPivot.rotation.z = -Math.PI * 0.40 - sigWave;
-    }
-    if (dom.badgeEasterEggThumbsUp) {
-      dom.badgeEasterEggThumbsUp.style.display = 'none';
-    }
-  }
-}
-
-function enterTreeBendMode() {
-  state.isTreeBendMode = true;
-  stopBendAnimation(false);
-  removeBendingMachine();
-  removeTreeBendScene();
-  const calc = runCalculations();
-  const pr = (state.od / 1000) / 2;
-  treeBendGroup3D = buildTreeBendScene(pr, calc);
-  if (scene3D) scene3D.add(treeBendGroup3D);
-  update3DPipe(calc);
-  if (dom.btnExitTreeMode) dom.btnExitTreeMode.style.display = 'inline-block';
-  if (dom.visInfoLabel) dom.visInfoLabel.textContent = '🌳 Gizli Mod: Şantiye Ağaç & Ekskavatör Bükümü (Çıkış: ESC)';
-  if (dom.badgeEasterEggThumbsUp) {
-    dom.badgeEasterEggThumbsUp.style.display = 'inline-block';
-    dom.badgeEasterEggThumbsUp.textContent = '🚜 Ağaç Bükümü Modu Aktif! "▶ Bükümü Oynat"a basın';
-  }
-}
-
-function exitTreeBendMode() {
-  state.isTreeBendMode = false;
-  stopBendAnimation(false);
-  removeTreeBendScene();
-  if (dom.btnExitTreeMode) dom.btnExitTreeMode.style.display = 'none';
-  if (dom.badgeEasterEggThumbsUp) dom.badgeEasterEggThumbsUp.style.display = 'none';
-  if (dom.visInfoLabel) dom.visInfoLabel.textContent = '3D WebGL Modeli • Canlı Güncelleme';
-  ensureMachine();
-  update3DPipe(runCalculations());
-}
-
-function placeBendingMachineAt(sMeters) {
-  if (!machineGroup3D || !bendCurve3D || !bendCurve3D.curve) return;
-  const u = Math.min(1, Math.max(0, sMeters / Math.max(1e-9, bendCurve3D.len)));
-  machineGroup3D.position.copy(bendCurve3D.curve.getPointAt(u));
-  machineGroup3D.quaternion.setFromUnitVectors(
-    new THREE.Vector3(0, 0, 1),
-    bendCurve3D.curve.getTangentAt(u).normalize()
-  );
-}
-
-function setRamPressed(pressed) {
-  if (!machineGroup3D || !machineGroup3D.userData.ram) return;
-  machineGroup3D.userData.ram.position.y =
-    machineGroup3D.userData.ramBaseY - (pressed ? machineGroup3D.userData.pr * 0.55 : 0);
-}
-
-let _animUiSig = '';
-function syncAnimUI() {
-  const calc = runCalculations();
-  const total = calc.numPulls || 0;
-  const currentStep = bendAnim.active ? bendAnim.step : (bendAnim.done > 0 ? total : 0);
-  // Skip redundant DOM writes on every keystroke-driven updateUI
-  const sig = `${bendAnim.playing ? 1 : 0}|${bendAnim.active ? 1 : 0}|${currentStep}|${total}|${bendAnim.done}`;
-  if (sig === _animUiSig) return;
-  _animUiSig = sig;
-  if (dom.btn3dPlay) {
-    dom.btn3dPlay.textContent = bendAnim.playing ? '⏸ Duraklat' : '▶ Bükümü Oynat';
-    dom.btn3dPlay.setAttribute('aria-pressed', String(bendAnim.playing));
-  }
-  if (dom.slider3dStep) {
-    dom.slider3dStep.max = String(total);
-    dom.slider3dStep.value = String(currentStep);
-    dom.slider3dStep.disabled = total <= 0;
-  }
-  if (dom.btn3dStepPrev) {
-    dom.btn3dStepPrev.disabled = currentStep <= 0;
-  }
-  if (dom.btn3dStep) {
-    dom.btn3dStep.disabled = total > 0 && currentStep >= total;
-  }
-  if (dom.animProgress) {
-    if (bendAnim.done > 0) {
-      dom.animProgress.textContent = `Tamamlandı • ${bendAnim.done}/${total}`;
-    } else if (bendAnim.active) {
-      const curAng = (state.targetAngle * (currentStep / Math.max(1, total))).toFixed(2);
-      dom.animProgress.textContent = currentStep === 0
-        ? `Düz Boru (0.00°)`
-        : `Paso ${currentStep}/${total} (${curAng}°)`;
-    } else {
-      dom.animProgress.textContent = 'Hazır';
-    }
-  }
-}
-
-function ensureMachine() {
-  if (!scene3D || typeof THREE === 'undefined') return;
-  if (state.isTreeBendMode) {
-    if (!treeBendGroup3D) {
-      removeBendingMachine();
-      const calc = runCalculations();
-      treeBendGroup3D = buildTreeBendScene((state.od / 1000) / 2, calc);
-      scene3D.add(treeBendGroup3D);
-    }
-    return;
-  }
-  if (treeBendGroup3D) {
-    removeTreeBendScene();
-  }
-  if (!machineGroup3D) {
-    machineGroup3D = buildBendingMachine((state.od / 1000) / 2);
-    scene3D.add(machineGroup3D);
-  }
-}
-
-// Render animation step k (0 to numPulls): bend grows to k net pulls with pipe
-// feeding through stationary bending machine anchored at (0,0,0).
-function renderAnimStep(k) {
-  const calc = runCalculations();
-  const clampedK = Math.max(0, Math.min(calc.numPulls, k));
-  const ang = state.targetAngle * (clampedK / Math.max(1, calc.numPulls));
-  animLowDetail = true;
-  bendAnim.step = clampedK;
-  bendAnim.total = calc.numPulls;
-  try {
-    update3DPipe(calc, ang);
-  } finally {
-    animLowDetail = false; // never leak low-detail mode into static views
-  }
-  if (state.isTreeBendMode) {
-    updateTreeBendSceneAt(calc, clampedK);
-  } else {
-    setRamPressed(clampedK > 0);
-    if (machineGroup3D) {
-      machineGroup3D.position.set(0, 0, 0);
-      machineGroup3D.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 0, 1),
-        new THREE.Vector3(1, 0, 0)
-      );
-    }
-  }
-  if (dom.tbodyPulls) {
-    const rows = dom.tbodyPulls.querySelectorAll('tr');
-    rows.forEach((tr) => {
-      const step = Number(tr.dataset.step);
-      if (clampedK > 0 && step === clampedK) {
-        tr.classList.add('selected-pull-row');
-        tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      } else {
-        tr.classList.remove('selected-pull-row');
-      }
-    });
-  }
-  syncAnimUI();
-}
-
-function animTick() {
-  if (!bendAnim.playing) return;
-  const calc = runCalculations();
-  if (bendAnim.step >= calc.numPulls) {
-    stopBendAnimation(true, true);
-    return;
-  }
-  renderAnimStep(bendAnim.step + 1);
-  const interval = animStepInterval(bendAnim.total);
-  bendAnim.timer = setTimeout(() => {
-    setRamPressed(false);
-    if (!bendAnim.playing) return;
-    bendAnim.timer = setTimeout(animTick, Math.round(interval * 0.37));
-  }, Math.round(interval * 0.63));
-}
-
-function startBendAnimation() {
-  if (!dom.view3D.classList.contains('active') || typeof THREE === 'undefined') return;
-  const calc = runCalculations();
-  bendAnim.total = calc.numPulls;
-  if (bendAnim.step >= calc.numPulls) bendAnim.step = 0;
-  ensureMachine();
-  if (!state.isTreeBendMode && machineGroup3D) {
-    machineGroup3D.position.set(0, 0, 0);
-    machineGroup3D.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 0, 1),
-      new THREE.Vector3(1, 0, 0)
-    );
-  }
-  if (!state.isTreeBendMode && !machineGroup3D) return;
-  if (state.isTreeBendMode && !treeBendGroup3D) return;
-  bendAnim.active = true;
-  bendAnim.playing = true;
-  syncAnimUI();
-  animTick();
-}
-
-function stopBendAnimation(restoreStatic, keepFinal) {
-  bendAnim.playing = false;
-  if (bendAnim.timer) {
-    clearTimeout(bendAnim.timer);
-    bendAnim.timer = null;
-  }
-  const wasActive = bendAnim.active;
-  bendAnim.active = false;
-  bendAnim.step = 0;
-  bendAnim.done = (keepFinal && bendAnim.total > 0) ? bendAnim.total : 0;
-  animLowDetail = false;
-  if (!state.isTreeBendMode) {
-    removeBendingMachine();
-  } else if (treeBendGroup3D && keepFinal) {
-    const calc = runCalculations();
-    updateTreeBendSceneAt(calc, calc.numPulls);
-  }
-  syncAnimUI();
-  if (restoreStatic && wasActive && dom.view3D.classList.contains('active')) {
-    update3DPipe(runCalculations());
-  }
 }
 
 /* ==========================================================================
@@ -4300,6 +2349,19 @@ function updatePrintableCard(calc) {
           ? '#b91c1c'
           : '#475569';
   }
+
+  if (dom.prt3DCard && dom.prt3DImage) {
+    if (typeof attached3DPrintUrl !== 'undefined' && attached3DPrintUrl) {
+      if (typeof capture3DSnapshotDataURL === 'function' && is3DInitialized && dom.view3D && dom.view3D.classList.contains('active')) {
+        const freshUrl = capture3DSnapshotDataURL();
+        if (freshUrl) attached3DPrintUrl = freshUrl;
+      }
+      dom.prt3DImage.src = attached3DPrintUrl;
+      dom.prt3DCard.hidden = false;
+    } else {
+      dom.prt3DCard.hidden = true;
+    }
+  }
 }
 
 /* ==========================================================================
@@ -4591,101 +2653,72 @@ function restoreState(customData = null) {
    ========================================================================== */
 const slopeCalcState = {
   mode: 'percent', // 'percent' or 'elevation'
+  valid: true,
   calculatedAngle: 10.29,
   bendType: 'overbend'
 };
 
+function notifySeamClockOrientationIfUnsafe(prevBendType, nextBendType) {
+  if (prevBendType === nextBendType || state.seamType === 'SMLS') return;
+  const clockCheck = validateClockSafety(nextBendType, state.clockPos, state.seamAngle);
+  if (!clockCheck.isSafe && typeof showToast === 'function') {
+    showToast(`Büküm tipi değişti (${nextBendType}): Kaynak dikişi saat pozisyonu (${state.clockPos}) nötr eksende değil, kontrol edin!`, 'warn', 6000);
+  }
+}
+
 function calculateSlopeDeflection() {
-  let angleDeg = 0;
-  let bendType = 'overbend';
-  let desc = '';
+  const res = calcSlopeDeflection({
+    mode: slopeCalcState.mode,
+    unit: dom.selSlopeUnit ? dom.selSlopeUnit.value : 'percent',
+    slope1: dom.inpSlope1 ? dom.inpSlope1.value : '0',
+    slope2: dom.inpSlope2 ? dom.inpSlope2.value : '0',
+    kp1: dom.inpElevKp1 ? dom.inpElevKp1.value : '0',
+    z1: dom.inpElevZ1 ? dom.inpElevZ1.value : '0',
+    kp2: dom.inpElevKp2 ? dom.inpElevKp2.value : '0',
+    z2: dom.inpElevZ2 ? dom.inpElevZ2.value : '0',
+    kp3: dom.inpElevKp3 ? dom.inpElevKp3.value : '0',
+    z3: dom.inpElevZ3 ? dom.inpElevZ3.value : '0'
+  });
 
-  if (slopeCalcState.mode === 'percent') {
-    const isDegree = dom.selSlopeUnit && dom.selSlopeUnit.value === 'degree';
-    const s1 = parseLocaleFloat(dom.inpSlope1 ? dom.inpSlope1.value : '0', 0);
-    const s2 = parseLocaleFloat(dom.inpSlope2 ? dom.inpSlope2.value : '0', 0);
+  slopeCalcState.valid = Boolean(res.valid);
+  slopeCalcState.calculatedAngle = res.angleDeg;
+  slopeCalcState.bendType = res.bendType;
 
-    let a1 = 0, a2 = 0;
-    if (isDegree) {
-      a1 = s1;
-      a2 = s2;
-    } else {
-      a1 = Math.atan(s1 / 100) * (180 / Math.PI);
-      a2 = Math.atan(s2 / 100) * (180 / Math.PI);
-    }
-
-    angleDeg = Math.abs(a2 - a1);
-    if (a1 > a2) {
-      bendType = 'overbend';
-      desc = `Giriş eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° • Çıkış eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° • Eğim farkı tepe (konveks) oluşturmaktadır.`;
-    } else if (a1 < a2) {
-      bendType = 'sagbend';
-      desc = `Giriş eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° • Çıkış eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° • Eğim farkı vadi/çukur (konkav) oluşturmaktadır.`;
-    } else {
-      bendType = 'overbend';
-      desc = 'Eğim farkı yoktur (düz doğrusal hat).';
-    }
-  } else {
-    // Mode 2: Elevation & Stations (KP)
-    const kp1 = parseLocaleFloat(dom.inpElevKp1 ? dom.inpElevKp1.value : '0', 0);
-    const z1 = parseLocaleFloat(dom.inpElevZ1 ? dom.inpElevZ1.value : '0', 0);
-    const kp2 = parseLocaleFloat(dom.inpElevKp2 ? dom.inpElevKp2.value : '0', 0);
-    const z2 = parseLocaleFloat(dom.inpElevZ2 ? dom.inpElevZ2.value : '0', 0);
-    const kp3 = parseLocaleFloat(dom.inpElevKp3 ? dom.inpElevKp3.value : '0', 0);
-    const z3 = parseLocaleFloat(dom.inpElevZ3 ? dom.inpElevZ3.value : '0', 0);
-
-    const dx1 = kp2 - kp1;
-    const dz1 = z2 - z1;
-    const dx2 = kp3 - kp2;
-    const dz2 = z3 - z2;
-
-    if (Math.abs(dx1) < 1e-4 || Math.abs(dx2) < 1e-4) {
-      angleDeg = 0;
-      desc = 'İstasyon mesafeleri sıfır olamaz.';
-    } else {
-      const a1 = Math.atan(dz1 / dx1) * (180 / Math.PI);
-      const a2 = Math.atan(dz2 / dx2) * (180 / Math.PI);
-      angleDeg = Math.abs(a2 - a1);
-
-      if (a1 > a2) {
-        bendType = 'overbend';
-        desc = `1. Kol eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° (%${((dz1/dx1)*100).toFixed(1)}) • 2. Kol eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° (%${((dz2/dx2)*100).toFixed(1)}) • Tepe bükümü.`;
-      } else if (a1 < a2) {
-        bendType = 'sagbend';
-        desc = `1. Kol eğimi: ${a1 >= 0 ? '+' : ''}${a1.toFixed(2)}° (%${((dz1/dx1)*100).toFixed(1)}) • 2. Kol eğimi: ${a2 >= 0 ? '+' : ''}${a2.toFixed(2)}° (%${((dz2/dx2)*100).toFixed(1)}) • Taban/vadi bükümü.`;
-      } else {
-        bendType = 'overbend';
-        desc = 'İki kol aynı doğrultudadır (açı: 0°).';
-      }
-    }
+  if (dom.btnApplyCalculatedSlope) {
+    dom.btnApplyCalculatedSlope.disabled = !slopeCalcState.valid;
   }
-
-  slopeCalcState.calculatedAngle = angleDeg;
-  slopeCalcState.bendType = bendType;
-
-  if (dom.valCalculatedSlopeAngle) dom.valCalculatedSlopeAngle.textContent = `${angleDeg.toFixed(2)}°`;
+  if (dom.valCalculatedSlopeAngle) {
+    dom.valCalculatedSlopeAngle.textContent = slopeCalcState.valid ? `${res.angleDeg.toFixed(2)}°` : '—';
+  }
   if (dom.badgeCalculatedBendType) {
-    dom.badgeCalculatedBendType.textContent = bendType === 'overbend' ? 'OVERBEND (Tepe Bükümü)' : 'SAGBEND (Taban / Vadi Bükümü)';
-    dom.badgeCalculatedBendType.className = `badge-mini ${bendType === 'overbend' ? 'pass' : 'info'}`;
+    if (!slopeCalcState.valid) {
+      dom.badgeCalculatedBendType.textContent = 'HATALI KP SIRASI';
+      dom.badgeCalculatedBendType.className = 'badge-mini fail';
+    } else {
+      dom.badgeCalculatedBendType.textContent = res.bendType === 'overbend' ? 'OVERBEND (Tepe Bükümü)' : 'SAGBEND (Taban / Vadi Bükümü)';
+      dom.badgeCalculatedBendType.className = `badge-mini ${res.bendType === 'overbend' ? 'pass' : 'info'}`;
+    }
   }
-  if (dom.descCalculatedSlope) dom.descCalculatedSlope.textContent = desc;
+  if (dom.descCalculatedSlope) dom.descCalculatedSlope.textContent = res.desc;
 }
 
 function openSlopeModal() {
   if (!dom.slopeModal) return;
-  dom.slopeModal.hidden = false;
+  openModalAccessible(dom.slopeModal);
   calculateSlopeDeflection();
 }
 
 function closeSlopeModal() {
   if (!dom.slopeModal) return;
-  dom.slopeModal.hidden = true;
+  closeModalAccessible(dom.slopeModal);
 }
 
 function applyCalculatedSlope() {
-  const angle = parseFloat(slopeCalcState.calculatedAngle.toFixed(2));
-  if (angle > 0.05) {
-    state.targetAngle = angle;
+  if (!slopeCalcState.valid) return;
+  const rawAngle = parseFloat(slopeCalcState.calculatedAngle.toFixed(2));
+  if (rawAngle > 0.05) {
+    const prevBendType = state.bendType;
+    state.targetAngle = clampNum(rawAngle, 0.5, 90, 10);
     state.bendType = slopeCalcState.bendType;
 
     if (dom.inpTargetAngle) dom.inpTargetAngle.value = state.targetAngle;
@@ -4693,6 +2726,7 @@ function applyCalculatedSlope() {
     if (dom.selBendType) dom.selBendType.value = state.bendType;
 
     updateUI();
+    notifySeamClockOrientationIfUnsafe(prevBendType, state.bendType);
   }
   closeSlopeModal();
 }
@@ -4714,65 +2748,26 @@ const compoundCalcState = {
 };
 
 function calculateCompoundBend() {
-  const hDeg = clampNum(dom.inpHoriAngle ? dom.inpHoriAngle.value : 0, 0, 85, 0);
-  const vDeg = clampNum(dom.inpVertAngle ? dom.inpVertAngle.value : 0, 0, 85, 0);
-  const hDir = dom.selHoriDir ? dom.selHoriDir.value : 'right';
-  const vDir = dom.selVertDir ? dom.selVertDir.value : 'overbend';
+  const res = calcCompoundBend({
+    horiAngle: dom.inpHoriAngle ? dom.inpHoriAngle.value : 0,
+    vertAngle: dom.inpVertAngle ? dom.inpVertAngle.value : 0,
+    horiDir: dom.selHoriDir ? dom.selHoriDir.value : 'right',
+    vertDir: dom.selVertDir ? dom.selVertDir.value : 'overbend'
+  });
 
-  const hRad = (hDeg * Math.PI) / 180;
-  const vRad = (vDeg * Math.PI) / 180;
-
-  // True 3D spatial compound bend angle: cos(theta_3D) = cos(theta_H) * cos(theta_V)
-  const cos3D = Math.max(-1, Math.min(1, Math.cos(hRad) * Math.cos(vRad)));
-  const theta3dRad = Math.acos(cos3D);
-  const theta3dDeg = (theta3dRad * 180) / Math.PI;
-
-  // Roll Angle psi (rotation of pipe bending plane from horizontal):
-  // tan(psi) = tan(V) / sin(H)
-  let rollDeg = 0;
-  if (hDeg < 1e-6 && vDeg < 1e-6) {
-    rollDeg = 0;
-  } else if (hDeg < 1e-6) {
-    rollDeg = 90.0;
-  } else if (vDeg < 1e-6) {
-    rollDeg = 0.0;
-  } else {
-    const tanV = Math.tan(vRad);
-    const sinH = Math.sin(hRad);
-    rollDeg = (Math.atan2(tanV, sinH) * 180) / Math.PI;
-  }
-
-  compoundCalcState.horiAngle = hDeg;
-  compoundCalcState.vertAngle = vDeg;
-  compoundCalcState.horiDir = hDir;
-  compoundCalcState.vertDir = vDir;
-  compoundCalcState.resultAngle = theta3dDeg;
-  compoundCalcState.rollAngle = rollDeg;
-
-  // Dominant bend type determination
-  let bendTypeDesc = 'compound';
-  if (hDeg < 0.2 && vDeg > 0.2) {
-    bendTypeDesc = vDir;
-  } else if (vDeg < 0.2 && hDeg > 0.2) {
-    bendTypeDesc = hDir === 'right' ? 'sidebend_right' : 'sidebend_left';
-  } else {
-    bendTypeDesc = 'compound';
-  }
-  compoundCalcState.bendType = bendTypeDesc;
+  compoundCalcState.horiAngle = res.horiAngle;
+  compoundCalcState.vertAngle = res.vertAngle;
+  compoundCalcState.horiDir = res.horiDir;
+  compoundCalcState.vertDir = res.vertDir;
+  compoundCalcState.resultAngle = res.angleDeg;
+  compoundCalcState.rollAngle = res.rollDeg;
+  compoundCalcState.bendType = res.bendType;
 
   // Update UI outputs
-  if (dom.valCompound3DAngle) dom.valCompound3DAngle.textContent = `${theta3dDeg.toFixed(2)}°`;
-  if (dom.valCompoundRollAngle) dom.valCompoundRollAngle.textContent = `${rollDeg.toFixed(1)}°`;
-  if (dom.badgeCompoundType) {
-    const hTxt = hDir === 'right' ? 'Sağ' : 'Sol';
-    const vTxt = vDir === 'overbend' ? 'Tepe (Overbend)' : 'Vadi (Sagbend)';
-    dom.badgeCompoundType.textContent = (hDeg > 0.1 && vDeg > 0.1)
-      ? `3D KOMBİNE (${hTxt} + ${vTxt})`
-      : (hDeg > 0.1 ? `YATAY BÜKÜM (${hTxt})` : `DÜŞEY BÜKÜM (${vTxt})`);
-  }
-  if (dom.descCompoundResult) {
-    dom.descCompoundResult.textContent = `Yatay: ${hDeg.toFixed(2)}° (${hDir === 'right' ? 'Sağa' : 'Sola'}), Düşey: ${vDeg.toFixed(2)}° (${vDir === 'overbend' ? 'Tepeye' : 'Vadiye'}). Boru ekseni büküm presinde yataydan ${rollDeg.toFixed(1)}° döndürülerek ${theta3dDeg.toFixed(2)}° bileşke açıda tek seferde bükülmelidir.`;
-  }
+  if (dom.valCompound3DAngle) dom.valCompound3DAngle.textContent = `${res.angleDeg.toFixed(2)}°`;
+  if (dom.valCompoundRollAngle) dom.valCompoundRollAngle.textContent = `${res.rollDeg.toFixed(1)}°`;
+  if (dom.badgeCompoundType) dom.badgeCompoundType.textContent = res.badgeText;
+  if (dom.descCompoundResult) dom.descCompoundResult.textContent = res.desc;
 }
 
 function openCompoundModal() {
@@ -4783,19 +2778,20 @@ function openCompoundModal() {
     if (dom.selHoriDir) dom.selHoriDir.value = state.compoundHoriDir;
     if (dom.selVertDir) dom.selVertDir.value = state.compoundVertDir;
   }
-  dom.compoundModal.hidden = false;
+  openModalAccessible(dom.compoundModal);
   calculateCompoundBend();
 }
 
 function closeCompoundModal() {
   if (!dom.compoundModal) return;
-  dom.compoundModal.hidden = true;
+  closeModalAccessible(dom.compoundModal);
 }
 
 function applyCompoundBend() {
-  const angle = parseFloat(compoundCalcState.resultAngle.toFixed(2));
-  if (angle > 0.05) {
-    state.targetAngle = angle;
+  const rawAngle = parseFloat(compoundCalcState.resultAngle.toFixed(2));
+  if (rawAngle > 0.05) {
+    const prevBendType = state.bendType;
+    state.targetAngle = clampNum(rawAngle, 0.5, 90, 10);
     state.bendType = compoundCalcState.bendType;
     state.compoundHoriAngle = compoundCalcState.horiAngle;
     state.compoundVertAngle = compoundCalcState.vertAngle;
@@ -4808,6 +2804,7 @@ function applyCompoundBend() {
     if (dom.selBendType) dom.selBendType.value = state.bendType;
 
     updateUI();
+    notifySeamClockOrientationIfUnsafe(prevBendType, state.bendType);
   }
   closeCompoundModal();
 }
@@ -5411,6 +3408,10 @@ function setupEventListeners() {
     dom.btn3dSnapshot.addEventListener('click', export3DSnapshot);
   }
 
+  if (dom.btn3dPrintAttach) {
+    dom.btn3dPrintAttach.addEventListener('click', toggle3DPrintAttach);
+  }
+
   if (dom.btn3dExportSTL) {
     dom.btn3dExportSTL.addEventListener('click', export3DToSTL);
   }
@@ -5762,6 +3763,9 @@ function setupEventListeners() {
   if (dom.inpBendLogSearch) {
     dom.inpBendLogSearch.addEventListener('input', renderBendLogTable);
   }
+  if (dom.selBendLogProject) {
+    dom.selBendLogProject.addEventListener('change', renderBendLogTable);
+  }
   if (dom.selBendLogVerdict) {
     dom.selBendLogVerdict.addEventListener('change', renderBendLogTable);
   }
@@ -5944,11 +3948,11 @@ function setUpdatePill(mode, text) {
 }
 
 function openUpdateModal() {
-  if (dom.updateModal) dom.updateModal.hidden = false;
+  openModalAccessible(dom.updateModal);
 }
 
 function closeUpdateModal() {
-  if (dom.updateModal) dom.updateModal.hidden = true;
+  closeModalAccessible(dom.updateModal);
 }
 
 let lastSelfTestReport = null;
@@ -5986,11 +3990,11 @@ function renderSelfTestResults() {
 function openSelfTestModal() {
   if (!dom.selfTestModal) return;
   renderSelfTestResults();
-  dom.selfTestModal.hidden = false;
+  openModalAccessible(dom.selfTestModal);
 }
 
 function closeSelfTestModal() {
-  if (dom.selfTestModal) dom.selfTestModal.hidden = true;
+  closeModalAccessible(dom.selfTestModal);
 }
 
 function exportSelfTestReport() {
@@ -6018,12 +4022,49 @@ async function refreshBendLogCount() {
   }
 }
 
+function renderBendLogKPIs(rows) {
+  if (!dom.bendLogKpiBar || !window.ColdBendDB) return;
+  const s = window.ColdBendDB.summarizeBendRecords(rows);
+  dom.bendLogKpiBar.textContent = '';
+  const chips = [
+    { label: `Toplam: ${s.total} Boru`, cls: '' },
+    { label: `KABUL: ${s.passCount}`, cls: 'pass' },
+    { label: `RET: ${s.failCount}`, cls: s.failCount > 0 ? 'fail' : '' },
+    { label: `As-Built QC: ${s.asBuiltDone}/${s.total} (%${s.asBuiltPct})`, cls: 'info' }
+  ];
+  chips.forEach((c) => {
+    const span = document.createElement('span');
+    span.className = `bendlog-kpi-chip${c.cls ? ' ' + c.cls : ''}`;
+    span.textContent = c.label;
+    dom.bendLogKpiBar.appendChild(span);
+  });
+}
+
 async function renderBendLogTable() {
   if (!window.ColdBendDB || !dom.tbodyBendLog) return;
   const query = dom.inpBendLogSearch ? dom.inpBendLogSearch.value : '';
   const verdict = dom.selBendLogVerdict ? dom.selBendLogVerdict.value : 'all';
   try {
-    const rows = await window.ColdBendDB.listBendRecords({ query, verdict });
+    const allRows = await window.ColdBendDB.listBendRecords();
+    if (dom.selBendLogProject) {
+      const prevProj = dom.selBendLogProject.value || 'all';
+      const projects = window.ColdBendDB.getProjectNames(allRows);
+      dom.selBendLogProject.textContent = '';
+      const optAll = document.createElement('option');
+      optAll.value = 'all';
+      optAll.textContent = `Tüm Projeler (${projects.length})`;
+      dom.selBendLogProject.appendChild(optAll);
+      projects.forEach((pName) => {
+        const opt = document.createElement('option');
+        opt.value = pName;
+        opt.textContent = pName;
+        dom.selBendLogProject.appendChild(opt);
+      });
+      dom.selBendLogProject.value = projects.includes(prevProj) ? prevProj : 'all';
+    }
+    const projectName = dom.selBendLogProject ? dom.selBendLogProject.value : 'all';
+    const rows = await window.ColdBendDB.listBendRecords({ query, verdict, projectName });
+    renderBendLogKPIs(rows);
     dom.tbodyBendLog.textContent = '';
 
     if (rows.length === 0) {
@@ -6031,7 +4072,7 @@ async function renderBendLogTable() {
       const td = document.createElement('td');
       td.colSpan = 8;
       td.className = 'bendlog-empty';
-      td.textContent = query || verdict !== 'all'
+      td.textContent = query || verdict !== 'all' || projectName !== 'all'
         ? 'Filtreye uygun kayıt bulunamadı.'
         : 'Henüz kayıtlı boru yok. "Kaydet / Güncelle" ile aktif boruyu kaydedebilirsiniz.';
       tr.appendChild(td);
@@ -6119,7 +4160,7 @@ async function renderBendLogTable() {
 
 async function openBendLogModal() {
   if (!dom.bendLogModal) return;
-  dom.bendLogModal.hidden = false;
+  openModalAccessible(dom.bendLogModal);
   if (window.ColdBendDB) {
     await window.ColdBendDB.openDB();
     const backend = window.ColdBendDB.getBackendType() === 'indexeddb' ? 'IndexedDB (Kalıcı)' : 'Bellek İçi (Geçici)';
@@ -6129,7 +4170,7 @@ async function openBendLogModal() {
 }
 
 function closeBendLogModal() {
-  if (dom.bendLogModal) dom.bendLogModal.hidden = true;
+  closeModalAccessible(dom.bendLogModal);
 }
 
 async function saveCurrentBendToDB(asNew = false) {
@@ -6138,14 +4179,27 @@ async function saveCurrentBendToDB(asNew = false) {
     const calc = runCalculations();
     const asBuiltEval = calculateAsBuiltEvaluation(calc);
     const targetId = asNew ? null : activeBendRecordId;
+    const allRows = await window.ColdBendDB.listBendRecords();
+    const dup = window.ColdBendDB.findDuplicatePipeRecord(allRows, state.pipeNo, state.projectName, targetId);
+    let dupNote = '';
+    if (dup) {
+      if (asNew) {
+        const ok = window.confirm(
+          `"${state.projectName || '-'}" projesi altında "${state.pipeNo}" boru numarasıyla mevcut bir kayıt (${dup.chainageKP || '-'}) zaten var.\n\nYine de ayrı yeni kayıt olarak eklensin mi?`
+        );
+        if (!ok) return;
+      } else {
+        dupNote = ` (⚠ Aynı Boru No mevcut: ${dup.chainageKP || dup.id})`;
+      }
+    }
     const rec = window.ColdBendDB.buildRecordFromState(state, calc, asBuiltEval, targetId);
     const saved = await window.ColdBendDB.saveBendRecord(rec);
     activeBendRecordId = saved.id;
     await refreshBendLogCount();
     await renderBendLogTable();
     setBendLogStatus(
-      `${targetId ? 'Kayıt güncellendi' : 'Yeni kayıt eklendi'}: ${saved.pipeNo || '-'} (${saved.chainageKP || '-'})`,
-      'pass'
+      `${targetId ? 'Kayıt güncellendi' : 'Yeni kayıt eklendi'}: ${saved.pipeNo || '-'} (${saved.chainageKP || '-'})${dupNote}`,
+      dupNote ? 'warn' : 'pass'
     );
   } catch (err) {
     setBendLogStatus('Kaydetme hatası: ' + (err.message || 'Bilinmeyen hata'), 'fail');
@@ -6156,7 +4210,8 @@ async function exportBendLogToCSV() {
   if (!window.ColdBendDB) return;
   const query = dom.inpBendLogSearch ? dom.inpBendLogSearch.value : '';
   const verdict = dom.selBendLogVerdict ? dom.selBendLogVerdict.value : 'all';
-  const rows = await window.ColdBendDB.listBendRecords({ query, verdict });
+  const projectName = dom.selBendLogProject ? dom.selBendLogProject.value : 'all';
+  const rows = await window.ColdBendDB.listBendRecords({ query, verdict, projectName });
   if (rows.length === 0) {
     setBendLogStatus('Dışa aktarılacak kayıt bulunamadı.', 'fail');
     return;
@@ -6329,24 +4384,29 @@ function renderUpdateModal(release, opts) {
 
   // Render platform download buttons
   if (dom.updateAssets) {
-    const picked = pickUpdateAssets(release);
-    picked.forEach((p) => {
+    const appendAssetBtn = (href, iconText, labelText, extraClass) => {
       const a = document.createElement('a');
-      a.href = p.url;
+      a.href = href;
       a.target = '_blank';
       a.rel = 'noopener';
-      a.className = 'update-asset-btn ' + (p.recommended && newer ? 'recommended' : '');
-      a.innerHTML = `<span class="asset-icon">${p.icon}</span><span class="asset-text">${p.label}</span>`;
+      a.className = 'update-asset-btn' + (extraClass ? ' ' + extraClass : '');
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'asset-icon';
+      iconSpan.textContent = iconText;
+      const textSpan = document.createElement('span');
+      textSpan.className = 'asset-text';
+      textSpan.textContent = labelText;
+      a.appendChild(iconSpan);
+      a.appendChild(textSpan);
       dom.updateAssets.appendChild(a);
+    };
+
+    const picked = pickUpdateAssets(release);
+    picked.forEach((p) => {
+      appendAssetBtn(p.url, p.icon, p.label, p.recommended && newer ? 'recommended' : '');
     });
 
-    const ghLink = document.createElement('a');
-    ghLink.href = release.html_url || UPDATE_API_URL;
-    ghLink.target = '_blank';
-    ghLink.rel = 'noopener';
-    ghLink.className = 'update-asset-btn github';
-    ghLink.innerHTML = `<span class="asset-icon">📦</span><span class="asset-text">GitHub Release Sayfası</span>`;
-    dom.updateAssets.appendChild(ghLink);
+    appendAssetBtn(release.html_url || UPDATE_API_URL, '📦', 'GitHub Release Sayfası', 'github');
   }
 
   openUpdateModal();

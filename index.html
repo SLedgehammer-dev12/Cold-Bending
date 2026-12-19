@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; img-src 'self' data: blob:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' https://api.erbaseng.com https://api.github.com https://raw.githubusercontent.com; img-src 'self' data: blob:;">
   <meta name="theme-color" content="#0b0f19">
   <meta name="description" content="ColdBend Pro: boru hattı sahada soğuk büküm geometri, cidar incelmesi, ovalleşme ve geri yaylanma hesap motoru.">
   <meta property="og:title" content="ColdBend Pro — Soğuk Büküm Hesap Motoru">
@@ -16,6 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="auth-gate.js"></script>
   <!-- Offline local Three.js and OrbitControls for remote pipeline field work without internet -->
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
@@ -55,22 +56,22 @@
     </div>
     <div class="header-right">
       <div class="standard-pill" id="standardDisplayBadge">ASME B31.8 (Md. 841.2.3)</div>
-      <button class="btn btn-outline btn-update-manager" id="btnCheckUpdates" title="Program Güncelleme Yöneticisi">
+      <button type="button" class="btn btn-outline btn-update-manager" id="btnCheckUpdates" title="Program Güncelleme Yöneticisi">
         <span class="update-icon" aria-hidden="true">🔄</span>
         <span class="update-btn-label">Güncellemeler:</span>
         <span id="updatePill" data-state="idle">v2.6.4</span>
       </button>
-      <button class="btn btn-outline" id="btnOpenSelfTest" title="ASME / API 5L Otomatik Doğrulama Testleri">🧪 Doğrulama</button>
-      <button class="btn btn-outline" id="btnOpenBendLog" title="Yerel Proje & Büküm Kayıt Defteri (IndexedDB)">📂 Proje Defteri <span class="badge-mini" id="bendLogCountBadge">0</span></button>
-      <button class="btn btn-outline" id="btnToggleTheme" title="Açık / Koyu Tema Değiştir">
+      <button type="button" class="btn btn-outline" id="btnOpenSelfTest" title="ASME / API 5L Otomatik Doğrulama Testleri">🧪 Doğrulama</button>
+      <button type="button" class="btn btn-outline" id="btnOpenBendLog" title="Yerel Proje & Büküm Kayıt Defteri (IndexedDB)">📂 Proje Defteri <span class="badge-mini" id="bendLogCountBadge">0</span></button>
+      <button type="button" class="btn btn-outline" id="btnToggleTheme" title="Açık / Koyu Tema Değiştir">
         <span id="themeIcon">☀️</span>
         <span id="themeLabel">Açık Tema</span>
       </button>
-      <button class="btn btn-outline" id="btnResetDefaults" title="Varsayılan değerlere sıfırla">
+      <button type="button" class="btn btn-outline" id="btnResetDefaults" title="Varsayılan değerlere sıfırla">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
         Sıfırla
       </button>
-      <button class="btn btn-primary" id="btnPrintCard">
+      <button type="button" class="btn btn-primary" id="btnPrintCard">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
         İmalat Kartı & QC Föyü (Yazdır / PDF)
       </button>
@@ -341,7 +342,7 @@
       </div>
 
       <!-- Bend Radius Guidance & Recommendation Card -->
-      <div class="radius-advisor-box pass" id="radiusAdvisorBox">
+      <div class="radius-advisor-box pass" id="radiusAdvisorBox" aria-live="polite">
         <div class="radius-advisor-head">
           <span class="badge-mini pass" id="badgeRadiusAdvisor">OPTİMAL SEÇİM</span>
           <span class="radius-advisor-range" id="txtRadiusRange">Aralık: 40D – 52.6D</span>
@@ -487,7 +488,7 @@
     <section class="content-panel">
 
       <!-- GLOBAL COMPLIANCE VERDICT (GO / NO-GO) -->
-      <div class="verdict-banner pass" id="masterVerdict">
+      <div class="verdict-banner pass" id="masterVerdict" aria-live="polite">
         <div class="verdict-left">
           <span class="verdict-dot" aria-hidden="true"></span>
           <div>
@@ -611,15 +612,15 @@
       <div class="visualization-container">
         <div class="vis-header-tabs">
           <div class="tabs-group" role="tablist" aria-label="Görselleştirme sekmeleri">
-            <button class="vis-tab active" id="tab2D" data-tab="view2D" role="tab" aria-selected="true" aria-controls="view2D">
+            <button type="button" class="vis-tab active" id="tab2D" data-tab="view2D" role="tab" aria-selected="true" aria-controls="view2D">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
               2D Dinamik Mühendislik Çizimi (Sketch)
             </button>
-            <button class="vis-tab" id="tabAsBuilt" data-tab="viewAsBuilt" role="tab" aria-selected="false" aria-controls="viewAsBuilt">
+            <button type="button" class="vis-tab" id="tabAsBuilt" data-tab="viewAsBuilt" role="tab" aria-selected="false" aria-controls="viewAsBuilt">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
               📋 Şantiye As-Built & QC Kabulü
             </button>
-            <button class="vis-tab" id="tab3D" data-tab="view3D" role="tab" aria-selected="false" aria-controls="view3D">
+            <button type="button" class="vis-tab" id="tab3D" data-tab="view3D" role="tab" aria-selected="false" aria-controls="view3D">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
               3D İnteraktif WebGL Boru Modeli (3D Sketch)
             </button>
@@ -627,19 +628,19 @@
           <div class="vis-toolbar">
             <span class="toolbar-info" id="visInfoLabel">Şematik Vektör Analizi • Canlı Güncelleme</span>
             <div class="toolbar-actions-2d" id="toolbarActions2D">
-              <button class="btn btn-sm btn-outline btn-export" id="btnExportDXF" title="AutoCAD uyumlu 1:1 ölçekli 2D CAD (DXF) indir">
+              <button type="button" class="btn btn-sm btn-outline btn-export" id="btnExportDXF" title="AutoCAD uyumlu 1:1 ölçekli 2D CAD (DXF) indir">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>AutoCAD DXF</span>
               </button>
-              <button class="btn btn-sm btn-outline btn-export" id="btnExportSVG" title="Vektörel SVG çizimi indir">
+              <button type="button" class="btn btn-sm btn-outline btn-export" id="btnExportSVG" title="Vektörel SVG çizimi indir">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>SVG</span>
               </button>
-              <button class="btn btn-sm btn-outline" id="btnResetView" title="Görünümü Sıfırla / Ortala">
+              <button type="button" class="btn btn-sm btn-outline" id="btnResetView" title="Görünümü Sıfırla / Ortala">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>
                 Ortala
               </button>
-              <button class="btn btn-sm btn-outline" id="btnToggleLabels" title="Etiketleri Göster/Gizle" aria-pressed="true">
+              <button type="button" class="btn btn-sm btn-outline" id="btnToggleLabels" title="Etiketleri Göster/Gizle" aria-pressed="true">
                 Ölçüleri Göster
               </button>
             </div>
@@ -684,21 +685,21 @@
             <!-- 2D View Zoom & Pan Controls Overlay -->
             <div class="controls-2d-overlay" id="controls2DOverlay">
               <div class="controls-2d-row">
-                <button class="btn-2d-control" id="btn2dZoomIn" title="Yakınlaştır (Mouse tekerleği ile de yapılabilir)">
+                <button type="button" class="btn-2d-control" id="btn2dZoomIn" title="Yakınlaştır (Mouse tekerleği ile de yapılabilir)">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
                   <span>+</span>
                 </button>
-                <button class="btn-2d-control" id="btn2dZoomOut" title="Uzaklaştır">
+                <button type="button" class="btn-2d-control" id="btn2dZoomOut" title="Uzaklaştır">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
                   <span>−</span>
                 </button>
                 <span class="badge-zoom-2d" id="badgeZoom2D" title="Mevcut Yakınlaştırma Oranı">%100</span>
               </div>
-              <button class="btn-2d-control" id="btn2dFocusArc" title="Büküm Yayı ve Paso İstasyonlarına Odaklan">
+              <button type="button" class="btn-2d-control" id="btn2dFocusArc" title="Büküm Yayı ve Paso İstasyonlarına Odaklan">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
                 <span>Yaya Odaklan</span>
               </button>
-              <button class="btn-2d-control" id="btn2dReset" title="Görünümü Sıfırla (Boru Boyunun Tamamı)">
+              <button type="button" class="btn-2d-control" id="btn2dReset" title="Görünümü Sıfırla (Boru Boyunun Tamamı)">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
                 <span>Sıfırla</span>
               </button>
@@ -863,28 +864,29 @@
             <!-- 3D View Controls -->
             <div class="controls-3d-overlay">
               <div class="camera-preset-group-3d" role="group" aria-label="3D Kamera Görünüm Önayarları">
-                <button class="btn-3d-control btn-cam-preset active" id="btnCamIso" title="İzometrik 3D Genel Görünüm">İzo</button>
-                <button class="btn-3d-control btn-cam-preset" id="btnCamTop" title="Üstten Plan (Kuşbakışı) Görünüm">Üst</button>
-                <button class="btn-3d-control btn-cam-preset" id="btnCamSide" title="Yandan Profil (Kavis) Görünüm">Yan</button>
-                <button class="btn-3d-control btn-cam-preset" id="btnCamFront" title="Önden Boru Ağzı (Kesit) Görünüm">Ön</button>
+                <button type="button" class="btn-3d-control btn-cam-preset active" id="btnCamIso" title="İzometrik 3D Genel Görünüm">İzo</button>
+                <button type="button" class="btn-3d-control btn-cam-preset" id="btnCamTop" title="Üstten Plan (Kuşbakışı) Görünüm">Üst</button>
+                <button type="button" class="btn-3d-control btn-cam-preset" id="btnCamSide" title="Yandan Profil (Kavis) Görünüm">Yan</button>
+                <button type="button" class="btn-3d-control btn-cam-preset" id="btnCamFront" title="Önden Boru Ağzı (Kesit) Görünüm">Ön</button>
               </div>
-              <button class="btn-3d-control" id="btn3dResetCam" title="Kamera Açısını Sıfırla">Merkeze Al</button>
-              <button class="btn-3d-control" id="btn3dFullscreen" title="3D Tam Ekran Modu (F / Çift Tık)">⛶ Tam Ekran</button>
-              <button class="btn-3d-control" id="btn3dSnapshot" title="3D Sahneyi Antetli PNG Olarak Kaydet (P)">📷 Resim Kaydet</button>
-              <button class="btn-3d-control" id="btn3dExportSTL" title="3D Boru Modelini Binary STL (1:1 mm CAD) Olarak İndir">📐 3D STL Kaydet</button>
-              <button class="btn-3d-control" id="btn3dAutoRotate" title="3D Sahneyi 360° Otomatik Döndür (R)" aria-pressed="false">🔄 360° Döndür</button>
-              <button class="btn-3d-control" id="btn3dToggleMandrel" title="İç Mandreli Göster/Gizle" aria-pressed="true">Mandrel: Açık</button>
-              <button class="btn-3d-control" id="btn3dToggleSeam" title="Kaynak Dikişini Vurgula" aria-pressed="true">Kaynak Dikişi: Açık</button>
-              <button class="btn-3d-control" id="btn3dPlay" title="Bükümü paso paso oynat (Space)" aria-pressed="false">▶ Bükümü Oynat</button>
+              <button type="button" class="btn-3d-control" id="btn3dResetCam" title="Kamera Açısını Sıfırla">Merkeze Al</button>
+              <button type="button" class="btn-3d-control" id="btn3dFullscreen" title="3D Tam Ekran Modu (F / Çift Tık)">⛶ Tam Ekran</button>
+              <button type="button" class="btn-3d-control" id="btn3dSnapshot" title="3D Sahneyi Antetli PNG Olarak Kaydet (P)">📷 Resim Kaydet</button>
+              <button type="button" class="btn-3d-control" id="btn3dPrintAttach" title="Mevcut 3D görüntüyü A4 QC baskı föyüne ekle/kaldır" aria-pressed="false">🖨️ Föye Ekle: Kapalı</button>
+              <button type="button" class="btn-3d-control" id="btn3dExportSTL" title="3D Boru Modelini Binary STL (1:1 mm CAD) Olarak İndir">📐 3D STL Kaydet</button>
+              <button type="button" class="btn-3d-control" id="btn3dAutoRotate" title="3D Sahneyi 360° Otomatik Döndür (R)" aria-pressed="false">🔄 360° Döndür</button>
+              <button type="button" class="btn-3d-control" id="btn3dToggleMandrel" title="İç Mandreli Göster/Gizle" aria-pressed="true">Mandrel: Açık</button>
+              <button type="button" class="btn-3d-control" id="btn3dToggleSeam" title="Kaynak Dikişini Vurgula" aria-pressed="true">Kaynak Dikişi: Açık</button>
+              <button type="button" class="btn-3d-control" id="btn3dPlay" title="Bükümü paso paso oynat (Space)" aria-pressed="false">▶ Bükümü Oynat</button>
               <div class="step-btn-group-3d">
-                <button class="btn-3d-control btn-3d-step" id="btn3dStepPrev" title="Bir paso geri al (Sol Ok)">◀ Geri</button>
-                <button class="btn-3d-control btn-3d-step" id="btn3dStep" title="Bir paso ilerle (Sağ Ok)">İleri ▶</button>
+                <button type="button" class="btn-3d-control btn-3d-step" id="btn3dStepPrev" title="Bir paso geri al (Sol Ok)">◀ Geri</button>
+                <button type="button" class="btn-3d-control btn-3d-step" id="btn3dStep" title="Bir paso ilerle (Sağ Ok)">İleri ▶</button>
               </div>
               <div class="timeline-3d-wrap" title="Paso Zaman Çizelgesi">
                 <input type="range" class="slider-3d-step" id="slider3dStep" min="0" max="1" value="0" step="1" aria-label="Paso Konumu">
               </div>
               <span class="anim-progress" id="animProgress">Hazır</span>
-              <button class="btn-3d-control btn-easter-egg" id="btnExitTreeMode" style="display:none;" title="Standart Hidrolik Büküm Makinesine Dön (ESC)">🌳 Ağaç Bükümünden Çık (ESC)</button>
+              <button type="button" class="btn-3d-control btn-easter-egg" id="btnExitTreeMode" style="display:none;" title="Standart Hidrolik Büküm Makinesine Dön (ESC)">🌳 Ağaç Bükümünden Çık (ESC)</button>
               <span class="badge-easter-egg" id="badgeEasterEggThumbsUp" style="display:none;">👷 Şantiye Şefi: Tamamdır Usta! 👍</span>
             </div>
           </div>
@@ -915,24 +917,24 @@
               Toplam 14 Adım (Paso) • ~0.77° / Adım
             </div>
             <div class="operator-nav-strip" id="operatorNavStrip" title="Adım Adım Büküm İstasyonu Denetimi">
-              <button class="btn btn-sm btn-outline btn-step-nav" id="btnPrevPull" title="Önceki Pasoyu Seç / İncele (Klavye Sol Ok)">◀</button>
-              <button class="active-pull-badge-btn" id="badgeActivePull" title="Seçimi Sıfırlamak İçin Tıklayın">Tüm Pasolar</button>
-              <button class="btn btn-sm btn-outline btn-step-nav" id="btnNextPull" title="Sonraki Pasoyu Seç / İncele (Klavye Sağ Ok)">▶</button>
+              <button type="button" class="btn btn-sm btn-outline btn-step-nav" id="btnPrevPull" title="Önceki Pasoyu Seç / İncele (Klavye Sol Ok)">◀</button>
+              <button type="button" class="active-pull-badge-btn" id="badgeActivePull" title="Seçimi Sıfırlamak İçin Tıklayın">Tüm Pasolar</button>
+              <button type="button" class="btn btn-sm btn-outline btn-step-nav" id="btnNextPull" title="Sonraki Pasoyu Seç / İncele (Klavye Sağ Ok)">▶</button>
             </div>
-            <button class="btn btn-sm btn-outline btn-export" id="btnExportCSV" title="Paso tablosunu Excel uyumlu CSV olarak indir">
+            <button type="button" class="btn btn-sm btn-outline btn-export" id="btnExportCSV" title="Paso tablosunu Excel uyumlu CSV olarak indir">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
               <span>Excel / CSV</span>
             </button>
-            <button class="btn btn-sm btn-outline btn-export" id="btnExportJSON" title="Büküm verilerini JSON formatında indir">
+            <button type="button" class="btn btn-sm btn-outline btn-export" id="btnExportJSON" title="Büküm verilerini JSON formatında indir">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
               <span>JSON</span>
             </button>
-            <button class="btn btn-sm btn-outline btn-export" id="btnImportJSON" title="Önceden kaydedilmiş JSON proje dosyasını yükle">
+            <button type="button" class="btn btn-sm btn-outline btn-export" id="btnImportJSON" title="Önceden kaydedilmiş JSON proje dosyasını yükle">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
               <span>JSON Yükle</span>
             </button>
             <input type="file" id="fileImportJSON" accept=".json,application/json" style="display:none">
-            <button class="btn btn-sm btn-outline" id="btnTogglePulls" aria-expanded="true" aria-controls="pullsWrap">Gizle</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnTogglePulls" aria-expanded="true" aria-controls="pullsWrap">Gizle</button>
           </div>
         </div>
 
@@ -1381,6 +1383,14 @@
       </div>
     </div>
 
+    <!-- Optional 3D Perspective Snapshot Card -->
+    <div class="print-3d-card" id="prt3DCard" hidden>
+      <div class="print-th-section">4B. 3D BORU BÜKÜM GÖRÜNÜMÜ (3D PERSPECTIVE SNAPSHOT)</div>
+      <div class="print-3d-wrap">
+        <img id="prt3DImage" alt="3D boru büküm görüntüsü">
+      </div>
+    </div>
+
     <!-- Hydraulic Pull Steps Table (populated by updatePrintableCard) -->
     <table class="print-table" id="prtPullsTable">
       <thead>
@@ -1481,7 +1491,7 @@
 
   <!-- TOPOGRAPHIC SLOPE & ELEVATION DEFLECTION ANGLE CALCULATOR MODAL -->
   <div class="modal-backdrop" id="slopeModal" hidden>
-    <div class="modal-card slope-modal-card" role="dialog" aria-modal="true" aria-labelledby="slopeModalTitle">
+    <div class="modal-card slope-modal-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="slopeModalTitle">
       <div class="modal-header-flex">
         <h2 id="slopeModalTitle">Topografik Eğim & Kot Farkından Büküm Açısı Hesabı</h2>
         <button type="button" class="btn-close-modal" id="btnCloseSlopeModalX" aria-label="Kapat">&times;</button>
@@ -1585,7 +1595,7 @@
 
   <!-- 3D COMPOUND BEND CALCULATOR MODAL -->
   <div class="modal-backdrop" id="compoundModal" hidden>
-    <div class="modal-card compound-modal-card" role="dialog" aria-modal="true" aria-labelledby="compoundModalTitle">
+    <div class="modal-card compound-modal-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="compoundModalTitle">
       <div class="modal-header-flex">
         <h2 id="compoundModalTitle">3D Bileşik Büküm & Makine Roll Açısı Hesaplayıcı</h2>
         <button type="button" class="btn-close-modal" id="btnCloseCompoundModalX" aria-label="Kapat">&times;</button>
@@ -1654,7 +1664,7 @@
 
   <!-- UPDATE MANAGER MODAL -->
   <div class="modal-backdrop" id="updateModal" hidden>
-    <div class="modal-card modal-update-card" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="modal-card modal-update-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
       <div class="update-modal-header">
         <div class="update-modal-icon">🔄</div>
         <div>
@@ -1696,7 +1706,7 @@
 
   <!-- AUTOMATED SELF-TEST / QC VERIFICATION MODAL -->
   <div class="modal-backdrop" id="selfTestModal" hidden>
-    <div class="modal-card modal-selftest-card" role="dialog" aria-modal="true" aria-labelledby="selfTestModalTitle">
+    <div class="modal-card modal-selftest-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="selfTestModalTitle">
       <div class="modal-header-flex">
         <h2 id="selfTestModalTitle">ASME / API 5L Otomatik Motor Doğrulama Testleri</h2>
         <button type="button" class="btn-close-modal" id="btnCloseSelfTestModalX" aria-label="Kapat">&times;</button>
@@ -1705,7 +1715,7 @@
         Hesap ve standart motoru üzerindeki referans doğrulama vakaları canlı olarak çalıştırılır.
       </p>
 
-      <div class="selftest-summary" id="selfTestSummary">Test çalıştırılmadı.</div>
+      <div class="selftest-summary" id="selfTestSummary" aria-live="polite">Test çalıştırılmadı.</div>
 
       <div class="selftest-table-wrap">
         <table class="selftest-table">
@@ -1733,7 +1743,7 @@
 
   <!-- LOCAL PROJECT & BEND LOG DATABASE MODAL -->
   <div class="modal-backdrop" id="bendLogModal" hidden>
-    <div class="modal-card modal-bendlog-card" role="dialog" aria-modal="true" aria-labelledby="bendLogModalTitle">
+    <div class="modal-card modal-bendlog-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="bendLogModalTitle">
       <div class="modal-header-flex">
         <h2 id="bendLogModalTitle">Proje & Büküm Kayıt Defteri (Yerel Veritabanı)</h2>
         <button type="button" class="btn-close-modal" id="btnCloseBendLogModalX" aria-label="Kapat">&times;</button>
@@ -1742,10 +1752,14 @@
         Boru kayıtlarını KP, Boru No ve As-Built QC ölçümleriyle tarayıcı/uygulama içi yerel veritabanında saklayın, arayın ve toplu Excel CSV raporu alın.
       </p>
 
-      <div class="bendlog-status" id="bendLogStatusBar">Yerel veritabanı hazır.</div>
+      <div class="bendlog-status" id="bendLogStatusBar" aria-live="polite">Yerel veritabanı hazır.</div>
+      <div class="bendlog-kpi-bar" id="bendLogKpiBar" aria-live="polite"></div>
 
       <div class="bendlog-toolbar">
         <input type="search" id="inpBendLogSearch" class="form-input bendlog-search" placeholder="Proje, KP, Boru No veya Heat No ara…">
+        <select id="selBendLogProject" class="form-select bendlog-project-filter" aria-label="Proje Filtresi">
+          <option value="all">Tüm Projeler</option>
+        </select>
         <select id="selBendLogVerdict" class="form-select bendlog-verdict-filter" aria-label="Hüküm Filtresi">
           <option value="all">Tüm Hükümler</option>
           <option value="pass">Sadece KABUL</option>
@@ -1785,8 +1799,11 @@
     </div>
   </div>
 
+  <div id="appToast" class="app-toast" role="status" aria-live="polite" hidden></div>
+
   <script src="engine.js"></script>
   <script src="db.js"></script>
+  <script src="viewer3d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

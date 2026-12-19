@@ -17,8 +17,9 @@ const fail = (msg) => { failures += 1; console.error('  ✗ ' + msg); };
 const ok = (msg) => console.log('  ✓ ' + msg);
 
 const engineJs = read('engine.js');
+const viewer3dJs = read('viewer3d.js');
 const appJs = read('app.js');
-const combinedCode = engineJs + '\n' + appJs;
+const combinedCode = engineJs + '\n' + viewer3dJs + '\n' + appJs;
 const html = read('index.html');
 const preload = read('electron/preload.js');
 const pkg = JSON.parse(read('package.json'));
@@ -49,9 +50,9 @@ for (const [name, sig] of formulas) {
 }
 
 // 2. ID bağlantıları
-console.log('[2/3] ID bağlantıları (app.js → index.html):');
+console.log('[2/3] ID bağlantıları (app.js + viewer3d.js → index.html):');
 const htmlIds = new Set([...html.matchAll(/id="([a-zA-Z0-9_]+)"/g)].map((m) => m[1]));
-const jsIds = [...new Set([...appJs.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]))];
+const jsIds = [...new Set([...(appJs + '\n' + viewer3dJs).matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]))];
 const missing = jsIds.filter((id) => !htmlIds.has(id));
 if (missing.length === 0) ok(`${jsIds.length}/${jsIds.length} id eşleşti`);
 else missing.forEach((id) => fail(`index.html'de yok: ${id}`));

@@ -21,7 +21,9 @@ const {
   generateDXFContent,
   runSelfTestSuite,
   buildBinarySTLFromTriangles,
-  recommendBendRadius
+  recommendBendRadius,
+  calcSlopeDeflection,
+  calcCompoundBend
 } = engine;
 
 function makeBaseState(overrides = {}) {
@@ -351,6 +353,22 @@ describe('7. Yardımcılar, CSV, JSON Round-Trip ve DXF Üretimi', () => {
     assert.ok(Math.abs(view.getFloat32(88, true) - 0) < 1e-6);
     assert.ok(Math.abs(view.getFloat32(92, true) - 1) < 1e-6);
   });
+
+  it('STL üçgen sargı terslemesi (a,c,b) iç cidar ve başlık normallerini tam zıt yöne çevirir', () => {
+    const outerTri = [0, 0, 0, 10, 0, 0, 0, 10, 0];
+    const flippedTri = [0, 0, 0, 0, 10, 0, 10, 0, 0];
+    const stl = buildBinarySTLFromTriangles([outerTri, flippedTri], 'winding check');
+    const view = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
+    const n1 = [view.getFloat32(84, true), view.getFloat32(88, true), view.getFloat32(92, true)];
+    const n2 = [view.getFloat32(134, true), view.getFloat32(138, true), view.getFloat32(142, true)];
+    const len1 = Math.hypot(...n1);
+    const len2 = Math.hypot(...n2);
+    assert.ok(Math.abs(len1 - 1) < 1e-5);
+    assert.ok(Math.abs(len2 - 1) < 1e-5);
+    assert.ok(Math.abs(n1[0] + n2[0]) < 1e-5);
+    assert.ok(Math.abs(n1[1] + n2[1]) < 1e-5);
+    assert.ok(Math.abs(n1[2] + n2[2]) < 1e-5);
+  });
 });
 
 describe('8. Yerel Proje Veritabanı (db.js)', () => {
@@ -401,6 +419,117 @@ describe('8. Yerel Proje Veritabanı (db.js)', () => {
     assert.ok(csv.startsWith('\uFEFFsep=;'));
     assert.ok(csv.includes('"Hat; Faz A"'));
     assert.ok(csv.includes('P-101-REV'));
+
+    // Proje listesi, proje filtresi, KPI özeti ve mükerrer pipeNo tespiti
+    const projects = db.getProjectNames(await db.listBendRecords());
+    assert.equal(projects.length, 2);
+    assert.ok(projects.includes('Hat; Faz A'));
+    assert.equal((await db.listBendRecords({ projectName: 'Hat; Faz A' })).length, 1);
+    assert.equal((await db.listBendRecords({ projectName: 'Olmayan Proje' })).length, 0);
+
+    const kpi = db.summarizeBendRecords(await db.listBendRecords());
+    assert.equal(kpi.total, 2);
+    assert.equal(kpi.passCount, 1);
+    assert.equal(kpi.failCount, 1);
+    assert.equal(kpi.asBuiltDone, 0);
+
+    const dup = db.findDuplicatePipeRecord(await db.listBendRecords(), ' p-101-rev ', 'Hat; Faz A', null);
+    assert.ok(dup && dup.id === saved1.id);
+    assert.equal(db.findDuplicatePipeRecord(await db.listBendRecords(), 'p-101-rev', 'Hat; Faz A', saved1.id), null);
+  });
+
+  it('IndexedDB mock altında saveBendRecord ve importRecordsBulk tek transaction kullanır', async () => {
+    const vm = require('node:vm');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dbSource = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
+
+    const storeData = new Map();
+    const txCalls = [];
+    const fakeDB = {
+      objectStoreNames: { contains: () => true },
+      transaction(names, mode) {
+        const tx = {
+          mode,
+          names,
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          error: null,
+          _pending: 0,
+          _maybeComplete() {
+            if (this._pending === 0) {
+              queueMicrotask(() => { if (typeof tx.oncomplete === 'function') tx.oncomplete(); });
+            }
+          },
+          objectStore() {
+            return {
+              get(id) {
+                tx._pending += 1;
+                const req = { result: undefined, onsuccess: null, onerror: null };
+                queueMicrotask(() => {
+                  req.result = storeData.get(id);
+                  if (typeof req.onsuccess === 'function') req.onsuccess();
+                  tx._pending -= 1;
+                  tx._maybeComplete();
+                });
+                return req;
+              },
+              put(rec) {
+                storeData.set(rec.id, rec);
+                return {};
+              },
+              getAll() {
+                tx._pending += 1;
+                const req = { result: Array.from(storeData.values()), onsuccess: null, onerror: null };
+                queueMicrotask(() => {
+                  if (typeof req.onsuccess === 'function') req.onsuccess();
+                  tx._pending -= 1;
+                  tx._maybeComplete();
+                });
+                return req;
+              }
+            };
+          }
+        };
+        txCalls.push(tx);
+        return tx;
+      }
+    };
+
+    const fakeIndexedDB = {
+      open() {
+        const req = { result: fakeDB, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => {
+          if (typeof req.onsuccess === 'function') req.onsuccess({ target: { result: fakeDB } });
+        });
+        return req;
+      }
+    };
+
+    const sandbox = {
+      indexedDB: fakeIndexedDB,
+      globalThis: null,
+      crypto: { randomUUID: () => 'id_' + Math.random().toString(36).slice(2, 10) }
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(dbSource, sandbox);
+    const idb = sandbox.ColdBendDB;
+
+    const r1 = await idb.saveBendRecord({ id: 'b1', projectName: 'P1', pipeNo: '101', state: { od: 914.4 } });
+    assert.equal(txCalls.length, 1);
+    assert.equal(idb.getBackendType(), 'indexeddb');
+    assert.equal(r1.id, 'b1');
+
+    const bulkRes = await idb.importRecordsBulk([
+      { id: 'b1', projectName: 'P1', pipeNo: '101-UPD', state: { od: 914.4 } },
+      { id: 'b2', projectName: 'P1', pipeNo: '102', state: { od: 914.4 } },
+      { invalid: true }
+    ]);
+    assert.equal(bulkRes.imported, 2);
+    assert.equal(bulkRes.skipped, 1);
+    assert.equal(txCalls.length, 2, 'importRecordsBulk tüm kayıtları tek readwrite transaction ile yazmalı');
+    assert.equal(storeData.get('b1').createdAt, r1.createdAt);
   });
 });
 
@@ -431,5 +560,96 @@ describe('9. Büküm Yarıçapı Öneri Sistemi (recommendBendRadius)', () => {
     const infWall = recommendBendRadius(makeBaseState({ ...PRESETS.tanap_48 }));
     assert.equal(infWall.status, 'infeasible_wall');
     assert.equal(infWall.recommendedMult, null);
+    assert.equal(infWall.kWall, null);
+  });
+
+  it('Sınır ve geçersiz girişlerde (0, negatif, NaN, R<=0.5D) NaN veya Infinity üretmez', () => {
+    const assertAllFiniteNumbers = (obj, path = 'root') => {
+      if (typeof obj === 'number') {
+        assert.ok(Number.isFinite(obj), `Sonlu olmayan sayı: ${path} = ${obj}`);
+      } else if (Array.isArray(obj)) {
+        obj.forEach((v, i) => assertAllFiniteNumbers(v, `${path}[${i}]`));
+      } else if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          assertAllFiniteNumbers(v, `${path}.${k}`);
+        }
+      }
+    };
+
+    const fuzzCases = [
+      { od: 0 },
+      { od: -100 },
+      { t_nom: 0 },
+      { radiusMultiplier: 0.5 },
+      { radiusMultiplier: 0 },
+      { smys: 0 },
+      { designFactor: 0 },
+      { targetAngle: NaN },
+      { length: -5 },
+      { od: 0, t_nom: -2, radiusMultiplier: 0.1, smys: -50, designFactor: -1, length: 0 }
+    ];
+
+    for (const patch of fuzzCases) {
+      const st = makeBaseState(patch);
+      const c = runCalculations(st);
+      assertAllFiniteNumbers(c, `calc(${JSON.stringify(patch)})`);
+      const rec = recommendBendRadius(st, c);
+      assertAllFiniteNumbers(rec, `rec(${JSON.stringify(patch)})`);
+    }
+  });
+});
+
+describe('10. Eğim (Slope) ve 3D Bileşik Büküm Motoru', () => {
+  it('calcSlopeDeflection artan KP noktalarında Overbend/Sagbend açısını doğru hesaplar ve ters KP yi reddeder', () => {
+    const over = calcSlopeDeflection({
+      mode: 'elevation',
+      kp1: 100, z1: 121.5,
+      kp2: 130, z2: 124.5,
+      kp3: 160, z3: 121.2
+    });
+    assert.equal(over.valid, true);
+    assert.equal(over.bendType, 'overbend');
+    assert.ok(Math.abs(over.angleDeg - 11.99) < 0.05);
+
+    const sag = calcSlopeDeflection({ mode: 'percent', unit: 'percent', slope1: -5, slope2: 5 });
+    assert.equal(sag.valid, true);
+    assert.equal(sag.bendType, 'sagbend');
+    assert.ok(Math.abs(sag.angleDeg - 5.72) < 0.05);
+
+    const clamped = calcSlopeDeflection({ mode: 'percent', unit: 'degree', slope1: 60, slope2: -50 });
+    assert.equal(clamped.valid, true);
+    assert.equal(clamped.wasClamped, true);
+    assert.equal(clamped.angleDeg, 90);
+
+    const badOrder1 = calcSlopeDeflection({
+      mode: 'elevation',
+      kp1: 130, z1: 120,
+      kp2: 100, z2: 125,
+      kp3: 160, z3: 122
+    });
+    assert.equal(badOrder1.valid, false);
+
+    const badOrder2 = calcSlopeDeflection({
+      mode: 'elevation',
+      kp1: 100, z1: 120,
+      kp2: 160, z2: 125,
+      kp3: 130, z3: 122
+    });
+    assert.equal(badOrder2.valid, false);
+  });
+
+  it('calcCompoundBend 3D bileşke açıyı ve makine roll açısını doğru hesaplar', () => {
+    const comp = calcCompoundBend({ horiAngle: 8, vertAngle: 6, horiDir: 'right', vertDir: 'overbend' });
+    assert.equal(comp.bendType, 'compound');
+    assert.ok(Math.abs(comp.angleDeg - 9.99) < 0.05);
+    assert.ok(Math.abs(comp.rollDeg - 37.0) < 0.2);
+
+    const vertOnly = calcCompoundBend({ horiAngle: 0, vertAngle: 12, horiDir: 'right', vertDir: 'sagbend' });
+    assert.equal(vertOnly.bendType, 'sagbend');
+    assert.equal(vertOnly.rollDeg, 90);
+
+    const horiOnly = calcCompoundBend({ horiAngle: 10, vertAngle: 0, horiDir: 'left', vertDir: 'overbend' });
+    assert.equal(horiOnly.bendType, 'sidebend_left');
+    assert.equal(horiOnly.rollDeg, 0);
   });
 });
