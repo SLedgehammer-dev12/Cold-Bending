@@ -14,7 +14,7 @@
     "dist:mac:all": "electron-builder --mac --x64 && electron-builder --mac --arm64",
     "dist:win": "electron-builder --win",
     "dist:all": "electron-builder --mac --win",
-    "check": "node --check auth-gate.js && node --check engine.js && node --check db.js && node --check viewer3d.js && node --check app.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
+    "check": "node --check auth-gate.js && node --check engine.js && node --check db.js && node --check viewer3d.js && node --check app.js && node --check lib/three-fallback.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
     "test": "node --test tests/engine.test.js",
     "test:e2e": "electron tests/e2e.electron.js",
     "release": "npm run dist:all"
