@@ -1,7 +1,7 @@
 {
   "name": "coldbend-pro",
-  "productName": "ColdBend Pro v2.6.6",
-  "version": "2.6.6",
+  "productName": "ColdBend Pro v2.6.7",
+  "version": "2.6.7",
   "description": "Boru Hattı Sahada Soğuk Büküm (Cold Field Bend) Mühendislik Hesap Motoru & QC İmalat Föyü — ASME B31.8 / B31.4 uyumlu",
   "author": "ColdBend Pro",
   "license": "UNLICENSED",
@@ -14,7 +14,7 @@
     "dist:mac:all": "electron-builder --mac --x64 && electron-builder --mac --arm64",
     "dist:win": "electron-builder --win",
     "dist:all": "electron-builder --mac --win",
-    "check": "node --check auth-gate.js && node --check engine.js && node --check db.js && node --check viewer3d.js && node --check app.js && node --check lib/three-fallback.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
+    "check": "node --check auth-gate.js && node --check engine.js && node --check db.js && node --check viewer3d.js && node --check app.js && node --check lib/three-fallback.js && node --check sw.js && node --check electron/main.js && node --check electron/preload.js && node scripts/verify.js",
     "test": "node --test tests/engine.test.js",
     "test:e2e": "electron tests/e2e.electron.js",
     "release": "npm run dist:all"
@@ -25,8 +25,8 @@
   },
   "build": {
     "appId": "com.coldbend.pro",
-    "productName": "ColdBend Pro v2.6.6",
-    "executableName": "ColdBend-Pro-v2.6.6",
+    "productName": "ColdBend Pro v2.6.7",
+    "executableName": "ColdBend-Pro-v2.6.7",
     "copyright": "Copyright © 2026 ColdBend Pro",
     "directories": {
       "output": "dist"
@@ -45,7 +45,7 @@
       "package.json"
     ],
     "extraMetadata": {
-      "version": "2.6.6"
+      "version": "2.6.7"
     },
     "mac": {
       "category": "public.app-category.engineering",
@@ -55,7 +55,7 @@
       "gatekeeperAssess": false
     },
     "dmg": {
-      "title": "ColdBend Pro v2.6.6",
+      "title": "ColdBend Pro v2.6.7",
       "backgroundColor": "#0b0f19",
       "window": {
         "width": 540,
@@ -96,7 +96,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "ColdBend Pro v2.6.6",
+      "shortcutName": "ColdBend Pro v2.6.7",
       "artifactName": "ColdBend-Pro-Setup-${version}.${ext}"
     },
     "portable": {

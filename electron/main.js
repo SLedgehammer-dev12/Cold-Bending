@@ -6,6 +6,7 @@
  */
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 // Tek doğruluk kaynağı: package.json (arayüz rozetiyle aynı olmalı)
 const APP_VERSION = require('../package.json').version;
@@ -32,7 +33,9 @@ function createWindow() {
   });
 
   // Yerel web uygulaması — sunucu gerektirmez, file:// ile çalışır.
-  mainWindow.loadFile(path.join(__dirname, '..', 'index.html'));
+  const indexPath = path.join(__dirname, '..', 'index.html');
+  const allowedIndexUrl = pathToFileURL(indexPath).href;
+  mainWindow.loadFile(indexPath);
 
   mainWindow.once('ready-to-show', () => {
     if (mainWindow) mainWindow.show();
@@ -45,6 +48,41 @@ function createWindow() {
       return { action: 'deny' };
     }
     return { action: 'allow' };
+  });
+
+  // Pencere içi beklenmedik yönlendirmeleri (sürükle-bırak dahil) engelle
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (targetUrl === allowedIndexUrl || targetUrl.startsWith(`${allowedIndexUrl}#`)) return;
+    event.preventDefault();
+    if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+      shell.openExternal(targetUrl);
+    }
+  });
+
+  // Yalnızca metin girişlerinde veya seçim varken sağ-tık pano menüsü aç (3D canvas sağ-tık sürüklemeyi bozmaz)
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const items = [];
+    if (params.isEditable) {
+      const flags = params.editFlags || {};
+      items.push(
+        { label: 'Geri Al', role: 'undo', enabled: flags.canUndo !== false },
+        { label: 'Yinele', role: 'redo', enabled: flags.canRedo !== false },
+        { type: 'separator' },
+        { label: 'Kes', role: 'cut', enabled: flags.canCut !== false },
+        { label: 'Kopyala', role: 'copy', enabled: flags.canCopy !== false },
+        { label: 'Yapıştır', role: 'paste', enabled: flags.canPaste !== false },
+        { type: 'separator' },
+        { label: 'Tümünü Seç', role: 'selectAll', enabled: flags.canSelectAll !== false }
+      );
+    } else if (params.selectionText && params.selectionText.trim().length > 0) {
+      items.push(
+        { label: 'Kopyala', role: 'copy' },
+        { label: 'Tümünü Seç', role: 'selectAll' }
+      );
+    }
+    if (items.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
+      Menu.buildFromTemplate(items).popup({ window: mainWindow });
+    }
   });
 
   mainWindow.on('closed', () => {
@@ -81,6 +119,18 @@ function buildMenu() {
         },
         { type: 'separator' },
         isMac ? { label: 'Kapat', role: 'close' } : { label: 'Çıkış', role: 'quit' }
+      ]
+    },
+    {
+      label: 'Düzen',
+      submenu: [
+        { label: 'Geri Al', role: 'undo' },
+        { label: 'Yinele', role: 'redo' },
+        { type: 'separator' },
+        { label: 'Kes', role: 'cut' },
+        { label: 'Kopyala', role: 'copy' },
+        { label: 'Yapıştır', role: 'paste' },
+        { label: 'Tümünü Seç', role: 'selectAll' }
       ]
     },
     {

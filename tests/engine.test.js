@@ -1,5 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const engine = require('../engine.js');
 const db = require('../db.js');
 
@@ -19,9 +21,11 @@ const {
   runCalculations,
   calculateAsBuiltEvaluation,
   parseColdBendJSON,
+  sanitizeDxfText,
   generateDXFContent,
   runSelfTestSuite,
   buildBinarySTLFromTriangles,
+  planMultiJointBend,
   recommendBendRadius,
   calcSlopeDeflection,
   calcCompoundBend
@@ -356,10 +360,32 @@ describe('7. Yardımcılar, CSV, JSON Round-Trip ve DXF Üretimi', () => {
   it('generateDXFContent geçerli AutoCAD DXF bölümleri ve antet üretir', () => {
     const st = makeBaseState();
     const calc = runCalculations(st);
-    const dxf = generateDXFContent(calc, st, '2.6.6');
-    for (const token of ['SECTION', 'ENTITIES', 'CENTERLINE', 'PIPE_WALL', 'TITLE_BLOCK', 'ColdBend Pro v2.6.6', 'EOF']) {
+    const dxf = generateDXFContent(calc, st, '2.6.7');
+    for (const token of ['SECTION', 'ENTITIES', 'CENTERLINE', 'PIPE_WALL', 'TITLE_BLOCK', 'ColdBend Pro v2.6.7', 'EOF']) {
       assert.ok(dxf.includes(token), `DXF içinde eksik: ${token}`);
     }
+  });
+
+  it('sanitizeDxfText ve generateDXFContent R12 ASCII güvenliği, Lt1 antet tutarlılığı ve ekipman/çoklu boru satırını korur', () => {
+    assert.equal(sanitizeDxfText('Doğal Gaz\nİletim 10° ±0.5 Ø914'), 'Dogal Gaz Iletim 10%%d %%p0.5 %%c914');
+
+    const st = makeBaseState({
+      projectName: 'Doğal Gaz\r\nHattı — Şantiye',
+      npsLabel: 'Özel Çap',
+      pipeNo: 'P-ğüşöç',
+      targetAngle: 20
+    });
+    const calc = runCalculations(st);
+    const dxf = generateDXFContent(calc, st, '2.6.7');
+
+    assert.match(dxf, /^[\x20-\x7E\r\n]+$/, 'DXF çıktısı yalnızca R12 güvenli ASCII karakterler içermeli');
+    const lines = dxf.split('\r\n');
+    assert.equal(lines.length % 2, 0, 'DXF grup kodu/değer çiftleri bozulmamalı');
+    assert.ok(dxf.includes('Proje: Dogal Gaz Hatti - Santiye'));
+    assert.ok(dxf.includes(`Lt1 = ${calc.pullStartM.toFixed(3)} m`));
+    assert.ok(dxf.includes(`On Teget Lt1: ${calc.pullStartM.toFixed(3)} m [Ortali]`));
+    assert.ok(dxf.includes('Makine:') && dxf.includes('Mandrel:') && dxf.includes('Sideboom:'));
+    assert.ok(dxf.includes('Coklu Boru:'));
   });
 
   it('runSelfTestSuite tüm arayüz doğrulama vakalarını hatasız geçirir', () => {
@@ -432,7 +458,7 @@ describe('8. Yerel Proje Veritabanı (db.js)', () => {
     assert.equal((await db.listBendRecords({ verdict: 'fail' })).length, 1);
 
     // JSON yedekleme / geri yükleme round-trip
-    const payload = db.exportDatabasePayload(all, '2.6.6');
+    const payload = db.exportDatabasePayload(all, '2.6.7');
     const parsedRecs = db.parseDatabasePayload(payload);
     assert.equal(parsedRecs.length, 2);
 
@@ -590,6 +616,53 @@ describe('9. Büküm Yarıçapı Öneri Sistemi (recommendBendRadius)', () => {
     assert.equal(infWall.status, 'infeasible_wall');
     assert.equal(infWall.recommendedMult, null);
     assert.equal(infWall.kWall, null);
+    assert.equal(infWall.multiJointPlan, null);
+  });
+
+  it('planMultiJointBend tek boruya sığmayan açıları dinamik N boruya böler ve uygulanabilir plan üretir', () => {
+    // 2 borulu senaryo: 36" 40D 12m boruda 18° (tek boru maks ~12.55°)
+    const st2 = makeBaseState({ targetAngle: 18 });
+    const rec2 = recommendBendRadius(st2);
+    assert.equal(rec2.status, 'infeasible_arc');
+    assert.ok(rec2.multiJointPlan, '2 borulu plan üretilmeli');
+    assert.equal(rec2.multiJointPlan.jointCount, 2);
+    assert.equal(rec2.multiJointPlan.anglePerJointDeg, 9);
+    assert.equal(rec2.multiJointPlan.intermediateWelds, 1);
+    assert.ok(rec2.message.includes('2 boruya bölün'));
+
+    const applied2 = runCalculations(makeBaseState({
+      targetAngle: rec2.multiJointPlan.anglePerJointDeg,
+      radiusMultiplier: rec2.multiJointPlan.radiusMultiplier
+    }));
+    assert.equal(applied2.isAngleWithinPipeCapacity, true);
+    assert.equal(applied2.isGeometryFeasible, true);
+
+    // 3+ borulu senaryo: 48" 40D 12m kalın cidarda 22° (tek boru maks ~10.0°) -> en az 3 boru
+    const st3 = makeBaseState({
+      ...PRESETS.tanap_48,
+      t_nom: 22.0,
+      targetAngle: 22
+    });
+    const rec3 = recommendBendRadius(st3);
+    assert.equal(rec3.status, 'infeasible_arc');
+    assert.ok(rec3.multiJointPlan && rec3.multiJointPlan.jointCount >= 3);
+    assert.ok(rec3.message.includes(`${rec3.multiJointPlan.jointCount} boruya bölün`));
+
+    // Yarıçapı kMin'e düşürmenin boru sayısını azalttığı senaryo (ASME B31.8 36", seçili 50D vs kMin)
+    const stOpt = makeBaseState({
+      standard: 'ASME B31.8',
+      radiusMultiplier: 50,
+      t_nom: 18.0,
+      targetAngle: 26
+    });
+    const pOpt = planMultiJointBend(stOpt);
+    assert.ok(pOpt, 'Optimizasyon planı üretilmeli');
+    assert.ok(pOpt.savedJointsVsSelected > 0, 'Daha sıkı güvenli yarıçap boru adedini azaltmalı');
+
+    // Teğet toplamı boru boyuna eşitken plan null dönmeli
+    const badTan = recommendBendRadius(makeBaseState({ tangent1: 6, tangent2: 6, length: 12, targetAngle: 18 }));
+    assert.equal(badTan.status, 'infeasible_arc');
+    assert.equal(badTan.multiJointPlan, null);
   });
 
   it('Sınır ve geçersiz girişlerde (0, negatif, NaN, R<=0.5D) NaN veya Infinity üretmez', () => {
@@ -680,5 +753,15 @@ describe('10. Eğim (Slope) ve 3D Bileşik Büküm Motoru', () => {
     const horiOnly = calcCompoundBend({ horiAngle: 10, vertAngle: 0, horiDir: 'left', vertDir: 'overbend' });
     assert.equal(horiOnly.bendType, 'sidebend_left');
     assert.equal(horiOnly.rollDeg, 0);
+  });
+
+  it('electron/main.js Düzen menüsü, bağlamsal pano menüsü ve will-navigate güvenlik kilidini içerir', () => {
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("label: 'Düzen'"), 'Düzen üst menüsü olmalı');
+    for (const role of ["'undo'", "'redo'", "'cut'", "'copy'", "'paste'", "'selectAll'"]) {
+      assert.ok(mainSrc.includes(`role: ${role}`), `Eksik Edit rolü: ${role}`);
+    }
+    assert.ok(mainSrc.includes("on('will-navigate'") && mainSrc.includes('event.preventDefault()') && mainSrc.includes('pathToFileURL'));
+    assert.ok(mainSrc.includes("on('context-menu'") && mainSrc.includes('params.isEditable'));
   });
 });

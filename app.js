@@ -5,7 +5,7 @@
 
 // Single source of truth for the app version
 // (must match UI badge, package.json, electron shell, release tag).
-const APP_VERSION = '2.6.6';
+const APP_VERSION = '2.6.7';
 const UPDATE_API_URL = 'https://api.github.com/repos/SLedgehammer-dev12/Cold-Bending/releases/latest';
 const UPDATE_CACHE_KEY = 'coldbend_update_cache';
 const UPDATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // silent auto-check at most once a day
@@ -185,7 +185,9 @@ const dom = {
   badgeRadiusAdvisor: document.getElementById('badgeRadiusAdvisor'),
   txtRadiusRange: document.getElementById('txtRadiusRange'),
   txtRadiusAdvisorMsg: document.getElementById('txtRadiusAdvisorMsg'),
+  multiJointPlanSummary: document.getElementById('multiJointPlanSummary'),
   btnApplyRecommendedRadius: document.getElementById('btnApplyRecommendedRadius'),
+  btnApplyMultiJointSplit: document.getElementById('btnApplyMultiJointSplit'),
   inpTangent1: document.getElementById('inpTangent1'),
   inpTangent2: document.getElementById('inpTangent2'),
   helperTangentClamping: document.getElementById('helperTangentClamping'),
@@ -319,6 +321,7 @@ const dom = {
   btn2dFocusArc: document.getElementById('btn2dFocusArc'),
   btn2dReset: document.getElementById('btn2dReset'),
   badgeZoom2D: document.getElementById('badgeZoom2D'),
+  stationTooltip: document.getElementById('stationTooltip'),
   
   // 3D Controls
   container3D: document.getElementById('container3D'),
@@ -542,12 +545,14 @@ const {
   parseColdBendJSON,
   runSelfTestSuite,
   buildBinarySTLFromTriangles,
+  planMultiJointBend,
   recommendBendRadius,
   calcSlopeDeflection,
   calcCompoundBend
 } = window.ColdBendEngine;
 
 let lastRecommendedRadiusMult = null;
+let lastMultiJointPlan = null;
 
 const calculateMinimumBendRadiusMultiplier = (standard, odMm) =>
   window.ColdBendEngine.calculateMinimumBendRadiusMultiplier(standard, odMm, state.customCriteria);
@@ -592,6 +597,7 @@ function updateUI() {
   // Bend Radius Guidance & Recommendation Advisor
   const radAdv = recommendBendRadius(state, calc);
   lastRecommendedRadiusMult = radAdv.recommendedMult;
+  lastMultiJointPlan = radAdv.multiJointPlan || null;
   if (dom.radiusAdvisorBox) {
     const toneClass = radAdv.status === 'optimal' ? 'pass' : (radAdv.status === 'adjust' ? 'warn' : 'fail');
     dom.radiusAdvisorBox.className = `radius-advisor-box ${toneClass}`;
@@ -607,11 +613,27 @@ function updateUI() {
     if (dom.txtRadiusAdvisorMsg) {
       dom.txtRadiusAdvisorMsg.textContent = radAdv.message;
     }
+    if (dom.multiJointPlanSummary) {
+      if (radAdv.status === 'infeasible_arc' && lastMultiJointPlan) {
+        const p = lastMultiJointPlan;
+        dom.multiJointPlanSummary.style.display = 'block';
+        dom.multiJointPlanSummary.textContent = `${p.jointCount} Boru × ${p.anglePerJointDeg.toFixed(2)}° @ ${p.radiusMultiplier}D | Yay: ${p.arcPerJointM.toFixed(2)} m/boru | Ara Kaynak: ${p.intermediateWelds} adet | Kaynak-Büküm Arası: ${p.weldToBendClearanceM.toFixed(2)} m | Toplam Hat: ${p.totalPipeLengthM.toFixed(1)} m`;
+      } else {
+        dom.multiJointPlanSummary.style.display = 'none';
+      }
+    }
     if (dom.btnApplyRecommendedRadius) {
       const canApply = radAdv.recommendedMult != null && radAdv.recommendedMult !== state.radiusMultiplier;
       dom.btnApplyRecommendedRadius.style.display = canApply ? 'inline-block' : 'none';
       if (canApply) {
         dom.btnApplyRecommendedRadius.textContent = `✓ Öneriyi Uygula (${radAdv.recommendedMult}D)`;
+      }
+    }
+    if (dom.btnApplyMultiJointSplit) {
+      const canSplit = radAdv.status === 'infeasible_arc' && Boolean(lastMultiJointPlan);
+      dom.btnApplyMultiJointSplit.style.display = canSplit ? 'inline-block' : 'none';
+      if (canSplit) {
+        dom.btnApplyMultiJointSplit.textContent = `✂️ Tek Boru Payını Uygula (${lastMultiJointPlan.anglePerJointDeg.toFixed(2)}° @ ${lastMultiJointPlan.radiusMultiplier}D)`;
       }
     }
   }
@@ -955,6 +977,55 @@ function renderMethod2Sketch(calc) {
 
 let selectedPullIndex = null;
 
+function buildPullStationInfo(step, calc = null) {
+  const c = calc || runCalculations();
+  const s = Math.max(1, Math.min(c.numPulls, Math.round(Number(step) || 1)));
+  const distM = c.pullStartM + c.pullStepPitch * s;
+  const cumNetDeg = Math.min(state.targetAngle, c.netAnglePerStep * s);
+  const cumMachDeg = c.pullAnglePerStep * s;
+  return {
+    step: s,
+    numPulls: c.numPulls,
+    distM,
+    cumNetDeg,
+    cumMachDeg,
+    title: `Paso #${s} / ${c.numPulls}`,
+    meta: `Mesafe: ${distM.toFixed(2)} m • Net: ${cumNetDeg.toFixed(2)}° • Makine: ${cumMachDeg.toFixed(2)}°`
+  };
+}
+
+function showStationTooltip(clientX, clientY, step, calc = null) {
+  const el = dom.stationTooltip;
+  if (!el) return;
+  const info = buildPullStationInfo(step, calc);
+  const hostParent = document.fullscreenElement || document.body;
+  if (el.parentElement !== hostParent) hostParent.appendChild(el);
+
+  let titleEl = el.querySelector('.station-tooltip-title');
+  let metaEl = el.querySelector('.station-tooltip-meta');
+  if (!titleEl || !metaEl) {
+    el.textContent = '';
+    titleEl = document.createElement('div');
+    titleEl.className = 'station-tooltip-title';
+    metaEl = document.createElement('div');
+    metaEl.className = 'station-tooltip-meta';
+    el.appendChild(titleEl);
+    el.appendChild(metaEl);
+  }
+  titleEl.textContent = info.title;
+  metaEl.textContent = info.meta;
+
+  el.style.display = 'block';
+  const left = Math.max(8, Math.min(window.innerWidth - 260, (Number(clientX) || 0) + 14));
+  const top = Math.max(8, Math.min(window.innerHeight - 64, (Number(clientY) || 0) - 46));
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+function hideStationTooltip() {
+  if (dom.stationTooltip) dom.stationTooltip.style.display = 'none';
+}
+
 function selectPull(k) {
   const calc = runCalculations();
   if (k === null || k === undefined || calc.numPulls <= 0) {
@@ -1101,6 +1172,10 @@ function exportPullsToCSV(calc) {
   rows.push(csvRow(['Hidrolik Makine Açısı', `${calc.machineAngleDeg.toFixed(2)}°`, '', 'Büküm Yarıçapı (R)', `${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`, '', '', '']));
   const radAdvCsv = recommendBendRadius(state, calc);
   rows.push(csvRow(['Yarıçap Öneri Analizi', `${radAdvCsv.badge} [${radAdvCsv.kMin}D - ${radAdvCsv.kMax.toFixed(1)}D]`, '', 'Önerilen Çarpan', radAdvCsv.recommendedMult ? `${radAdvCsv.recommendedMult}D` : 'YETERSİZ', '', '', '']));
+  if (radAdvCsv.multiJointPlan) {
+    const mjp = radAdvCsv.multiJointPlan;
+    rows.push(csvRow(['Çoklu Boru Bölme Planı', `${mjp.jointCount} Boru × ${mjp.anglePerJointDeg.toFixed(2)}° @ ${mjp.radiusMultiplier}D`, '', 'Ara Kaynak / Toplam Boy', `${mjp.intermediateWelds} kaynak / ${mjp.totalPipeLengthM.toFixed(1)} m (Kaynak-Büküm: ${mjp.weldToBendClearanceM.toFixed(2)} m)`, '', '', '']));
+  }
   rows.push(csvRow(['Toplam Boru Boyu', `${state.length.toFixed(2)} m`, '', 'Büküm Yayı Boyu', `${calc.l_bent_m.toFixed(2)} m`, '', '', '']));
   rows.push(csvRow(['Birim Boru Ağırlığı', `${calc.weightPerMeterKg.toFixed(1)} kg/m`, '', 'Toplam Boru Ağırlığı', `${calc.totalPipeWeightTon.toFixed(2)} Ton (${Math.round(calc.totalPipeWeightKg)} kg)`, '', '', '']));
   rows.push(csvRow(['Rigging Sapan Yükü', `~${calc.riggingSlingLoadTon.toFixed(2)} Ton / Sapan`, '', 'Önerilen Min. Sapan SWL', `${calc.minRecommendedSlingSwlTon.toFixed(2)} Ton (DAF=1.25)`, '', '', '']));
@@ -1233,7 +1308,7 @@ function exportPullsToJSON(calc) {
       bendRadius_m: Number(calc.r_bend_m.toFixed(2)),
       radiusAdvisor: (() => {
         const adv = recommendBendRadius(state, calc);
-        return { status: adv.status, kMin: adv.kMin, kMax: adv.kMax, recommendedMult: adv.recommendedMult };
+        return { status: adv.status, kMin: adv.kMin, kMax: adv.kMax, recommendedMult: adv.recommendedMult, multiJointPlan: adv.multiJointPlan || null };
       })(),
       arcLength_m: Number(calc.l_bent_m.toFixed(2)),
       frontTangent_m: state.tangent1,
@@ -1510,7 +1585,8 @@ function setup2DZoomPan() {
   });
 
   dom.svgBend2D.addEventListener('pointerdown', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.controls-2d-overlay, .legend-overlay, .hint-2d-overlay')) return;
+    if (e.target && e.target.closest && e.target.closest('.controls-2d-overlay, .legend-overlay, .hint-2d-overlay, .pull-station-2d, [data-step]')) return;
+    hideStationTooltip();
     svg2DState.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { dom.svgBend2D.setPointerCapture(e.pointerId); } catch (_) {}
 
@@ -1844,24 +1920,49 @@ function render2DSketchTo(g, calc, isPrintMode = false) {
     const py = cy + r_vis * Math.cos(curAngle);
     
     const isSelected = !isPrintMode && selectedPullIndex === i;
+    const baseR = isSelected ? 7.5 : (isPrintMode ? 3 : 4);
+    const stationG = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     circle.setAttribute('cx', px);
     circle.setAttribute('cy', py);
-    circle.setAttribute('r', isSelected ? '7.5' : (isPrintMode ? '3' : '4'));
+    circle.setAttribute('r', String(baseR));
     circle.setAttribute('fill', isSelected ? '#ef4444' : '#d97706');
+    circle.setAttribute('data-step', String(i));
     if (isSelected) {
       circle.setAttribute('stroke', '#ffffff');
       circle.setAttribute('stroke-width', '2.5');
     }
+    stationG.appendChild(circle);
+
     if (!isPrintMode) {
-      circle.style.cursor = 'pointer';
-      circle.setAttribute('data-step', String(i));
-      circle.addEventListener('click', (e) => {
+      stationG.setAttribute('class', 'pull-station-2d');
+      stationG.style.cursor = 'pointer';
+      const hitCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      hitCircle.setAttribute('cx', px);
+      hitCircle.setAttribute('cy', py);
+      hitCircle.setAttribute('r', '11');
+      hitCircle.setAttribute('fill', 'transparent');
+      hitCircle.setAttribute('class', 'pull-hit-2d');
+      stationG.appendChild(hitCircle);
+
+      stationG.addEventListener('pointerenter', (e) => {
+        if (!isSelected) circle.setAttribute('r', '6');
+        showStationTooltip(e.clientX, e.clientY, i, calc);
+      });
+      stationG.addEventListener('pointermove', (e) => {
+        showStationTooltip(e.clientX, e.clientY, i, calc);
+      });
+      stationG.addEventListener('pointerleave', () => {
+        if (!isSelected) circle.setAttribute('r', String(baseR));
+        hideStationTooltip();
+      });
+      stationG.addEventListener('click', (e) => {
         e.stopPropagation();
+        hideStationTooltip();
         selectPull(selectedPullIndex === i ? null : i);
       });
     }
-    g.appendChild(circle);
+    g.appendChild(stationG);
 
     if (isSelected) {
       const stepDist = (calc.pullStartM + calc.pullStepPitch * i).toFixed(2);
@@ -2389,10 +2490,13 @@ function updatePrintableCard(calc) {
   if (dom.prtThetaTarget) dom.prtThetaTarget.textContent = `${tr(state.targetAngle)}°`;
   if (dom.prtThetaMax) {
     const netMach = `${tr(calc.theta_max_deg)}° net / ${tr(calc.theta_max_deg * (1 + calc.springbackRatio))}° makine`;
+    const radAdvPrt = !calc.isAngleWithinPipeCapacity ? recommendBendRadius(state, calc) : null;
     dom.prtThetaMax.textContent = !calc.isTangentFeasible
       ? `${netMach} (TEĞET HATASI)`
       : !calc.isAngleWithinPipeCapacity
-        ? `${netMach} (AŞIM)`
+        ? (radAdvPrt && radAdvPrt.multiJointPlan
+          ? `${netMach} (AŞIM — Öneri: ${radAdvPrt.multiJointPlan.jointCount} boru × ${tr(radAdvPrt.multiJointPlan.anglePerJointDeg)}° @ ${radAdvPrt.multiJointPlan.radiusMultiplier}D)`
+          : `${netMach} (AŞIM)`)
         : !calc.isGeometryFeasible
           ? `${netMach} (YAY YETERSİZ)`
           : `${netMach} (KAPASİTE DAHİLİ)`;
@@ -3328,25 +3432,46 @@ function setupEventListeners() {
     updateUI();
   });
 
+  const applyRadiusMultiplierSelection = (mult) => {
+    state.radiusMultiplier = mult;
+    syncRadiusOptions();
+    if (dom.selRadiusMultiplier) {
+      const strVal = String(mult);
+      const hasOpt = [...dom.selRadiusMultiplier.options].some(o => o.value === strVal);
+      if (hasOpt) {
+        dom.selRadiusMultiplier.value = strVal;
+        if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
+      } else {
+        dom.selRadiusMultiplier.value = 'custom';
+        if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'block';
+        if (dom.inpCustomRadius) dom.inpCustomRadius.value = mult;
+      }
+    }
+  };
+
   if (dom.btnApplyRecommendedRadius) {
     dom.btnApplyRecommendedRadius.addEventListener('click', () => {
       if (!Number.isFinite(lastRecommendedRadiusMult) || lastRecommendedRadiusMult <= 0) return;
-      state.radiusMultiplier = lastRecommendedRadiusMult;
-      syncRadiusOptions();
-      if (dom.selRadiusMultiplier) {
-        const strVal = String(lastRecommendedRadiusMult);
-        const hasOpt = [...dom.selRadiusMultiplier.options].some(o => o.value === strVal);
-        if (hasOpt) {
-          dom.selRadiusMultiplier.value = strVal;
-          if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'none';
-        } else {
-          dom.selRadiusMultiplier.value = 'custom';
-          if (dom.groupCustomRadius) dom.groupCustomRadius.style.display = 'block';
-          if (dom.inpCustomRadius) dom.inpCustomRadius.value = lastRecommendedRadiusMult;
-        }
+      applyRadiusMultiplierSelection(lastRecommendedRadiusMult);
+      updateUI();
+      scheduleSave();
+    });
+  }
+
+  if (dom.btnApplyMultiJointSplit) {
+    dom.btnApplyMultiJointSplit.addEventListener('click', () => {
+      const plan = lastMultiJointPlan;
+      if (!plan) return;
+      const origAngle = state.targetAngle;
+      state.targetAngle = plan.anglePerJointDeg;
+      if (dom.inpTargetAngle) dom.inpTargetAngle.value = state.targetAngle;
+      if (dom.rngTargetAngle) dom.rngTargetAngle.value = Math.min(45, state.targetAngle);
+      if (state.radiusMultiplier !== plan.radiusMultiplier) {
+        applyRadiusMultiplierSelection(plan.radiusMultiplier);
       }
       updateUI();
       scheduleSave();
+      showToast(`Toplam ${origAngle.toFixed(1)}° → ${plan.jointCount} × ${plan.anglePerJointDeg.toFixed(2)}° (${plan.radiusMultiplier}D) tek boru payı uygulandı.`, 'success', 4500);
     });
   }
 
@@ -3513,6 +3638,7 @@ function setupEventListeners() {
     if (dom.toolbarActions2D) dom.toolbarActions2D.style.display = 'flex';
     if (dom.btnResetView) dom.btnResetView.style.display = '';
     stopBendAnimation(false);
+    hideStationTooltip();
     render2DSketch(runCalculations());
   });
 
@@ -3530,6 +3656,7 @@ function setupEventListeners() {
     if (dom.toolbarActions2D) dom.toolbarActions2D.style.display = 'none';
     if (dom.btnResetView) dom.btnResetView.style.display = 'none';
     stopBendAnimation(false);
+    hideStationTooltip();
     updateAsBuiltUI(runCalculations());
   });
 
@@ -3544,6 +3671,7 @@ function setupEventListeners() {
     dom.view2D.classList.remove('active');
     dom.viewAsBuilt.classList.remove('active');
     init3DScene();
+    hideStationTooltip();
     update3DPipe(runCalculations());
     if (dom.visInfoLabel) dom.visInfoLabel.textContent = '3D WebGL Modeli • Canlı Güncelleme (F: Tam Ekran • R: 360° Döndür • P: Resim Kaydet)';
     if (dom.toolbarActions2D) dom.toolbarActions2D.style.display = 'none';
@@ -4723,6 +4851,36 @@ async function checkForUpdates(manual) {
   }
 }
 
+function initOfflineAndWebAssets() {
+  const proto = window.location && window.location.protocol;
+  if (proto !== 'http:' && proto !== 'https:') return;
+
+  if (!document.querySelector('link[rel="manifest"]')) {
+    const mf = document.createElement('link');
+    mf.rel = 'manifest';
+    mf.href = 'manifest.json';
+    document.head.appendChild(mf);
+  }
+
+  if (navigator.onLine !== false && !document.querySelector('link[href*="fonts.googleapis.com"]')) {
+    const fontLink = document.createElement('link');
+    fontLink.rel = 'stylesheet';
+    fontLink.href = 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
+    document.head.appendChild(fontLink);
+  }
+
+  if ('serviceWorker' in navigator) {
+    const registerSw = () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    };
+    if (document.readyState === 'complete') {
+      registerSw();
+    } else {
+      window.addEventListener('load', registerSw, { once: true });
+    }
+  }
+}
+
 // Initial Boot
 window.addEventListener('DOMContentLoaded', () => {
   setupEventListeners();
@@ -4733,6 +4891,7 @@ window.addEventListener('DOMContentLoaded', () => {
   syncVersionBadge();
   refreshBendLogCount();
   setUpdatePill('idle', 'v' + APP_VERSION);
+  initOfflineAndWebAssets();
   checkForUpdates(false); // silent daily auto-check; never blocks boot
 });
 

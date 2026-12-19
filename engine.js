@@ -1065,7 +1065,28 @@
   /* ==========================================================================
      2D Vector CAD Drawing Exporter (AutoCAD DXF R12/2000 ASCII)
      ========================================================================== */
-  function generateDXFContent(calc, st, appVersion = '2.6.6') {
+  function sanitizeDxfText(val) {
+    if (val === null || val === undefined) return '';
+    const trMap = {
+      'ğ': 'g', 'Ğ': 'G', 'ş': 's', 'Ş': 'S', 'ı': 'i', 'İ': 'I',
+      'ö': 'o', 'Ö': 'O', 'ü': 'u', 'Ü': 'U', 'ç': 'c', 'Ç': 'C'
+    };
+    return String(val)
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[ğĞşŞıİöÖüÜçÇ]/g, (ch) => trMap[ch] || ch)
+      .replace(/°/g, '%%d')
+      .replace(/±/g, '%%p')
+      .replace(/[Øø]/g, '%%c')
+      .replace(/≤/g, '<=')
+      .replace(/≥/g, '>=')
+      .replace(/×/g, 'x')
+      .replace(/[•–—]/g, '-')
+      .replace(/[^\x20-\x7E]/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function generateDXFContent(calc, st, appVersion = '2.6.7') {
     const state = st;
     const lines = [];
     const add = (code, val) => { lines.push(String(code), String(val)); };
@@ -1125,7 +1146,7 @@
       if (angleDeg !== 0) {
         add(50, f(angleDeg));
       }
-      add(1, String(text));
+      add(1, sanitizeDxfText(text));
     };
 
     const od_mm = state.od;
@@ -1267,7 +1288,7 @@
     dimLinear('DIMENSIONS', 0, r_pipe, t1_mm, r_pipe, r_pipe * 0.85, `Lt1 = ${(calc.pullStartM).toFixed(3)} m (${Math.round(t1_mm)} mm)`);
 
     // Rear tangent dimension
-    dimLinear('DIMENSIONS', pt_ext_x, pt_ext_y, end_ext_x, end_ext_y, -r_pipe * 0.85, `Lt2 = ${(calc.l_t2_actual).toFixed(3)} m (${Math.round(t2draw_mm)} mm)`, theta_deg);
+    dimLinear('DIMENSIONS', pt_ext_x, pt_ext_y, end_ext_x, end_ext_y, -r_pipe * 0.85, `Lt2 = ${(calc.l_t2_actual).toFixed(3)} m (${Math.round(Math.max(0, calc.l_t2_actual) * 1000)} mm)`, theta_deg);
 
     // Pipe OD dimension at infeed
     dimLinear('DIMENSIONS', 0, -r_pipe, 0, r_pipe, -r_pipe * 1.4, `OD ${state.od} mm (DN ${state.npsLabel})`);
@@ -1293,7 +1314,7 @@
     const tblY = -r_pipe * 2.8 - 250;
     const tblW = Math.max(5000, Math.min(12000, t1_mm + t2draw_mm * 0.85));
     const rowH = Math.max(85, txtH * 1.45);
-    const numRows = 7;
+    const numRows = 8;
     const tblH = rowH * numRows;
 
     // Outer border
@@ -1324,7 +1345,7 @@
     textEntity('TITLE_BLOCK', padX, textY(3), rowH * 0.34, `Hedef Bukum Acisi: ${state.targetAngle.toFixed(2)} deg | Makine Acisi: ${calc.machineAngleDeg.toFixed(2)} deg (Geri Yaylanma: +${calc.springbackDeg.toFixed(2)} deg) | R: ${calc.r_bend_m.toFixed(2)} m (${state.radiusMultiplier}D)`);
 
     // Row 4: Tegetler ve Pasolar
-    textEntity('TITLE_BLOCK', padX, textY(4), rowH * 0.34, `On Teget Lt1: ${state.tangent1.toFixed(3)} m | Arka Teget Lt2: ${calc.l_t2_actual.toFixed(3)} m | Bukum Yay Boyu: ${calc.l_bent_m.toFixed(3)} m | Toplam ${calc.numPulls} Paso (${(calc.pullStepPitch * 1000).toFixed(0)} mm/Paso)`);
+    textEntity('TITLE_BLOCK', padX, textY(4), rowH * 0.34, `On Teget Lt1: ${calc.pullStartM.toFixed(3)} m${calc.isCentered ? ' [Ortali]' : ''} | Arka Teget Lt2: ${calc.l_t2_actual.toFixed(3)} m | Bukum Yay Boyu: ${calc.l_bent_m.toFixed(3)} m | Toplam ${calc.numPulls} Paso (${(calc.pullStepPitch * 1000).toFixed(0)} mm/Paso)`);
 
     // Row 5: Standart Kontrol Sonuclari
     const thinningVerdict = calc.isWallThinningSafe ? 'UYGUN [PASS]' : 'UYGUN DEGIL [FAIL]';
@@ -1336,13 +1357,22 @@
     const dxfOvLim = (calc.maxAllowOvality || 2.50).toFixed(2);
     textEntity('TITLE_BLOCK', padX, textY(5), rowH * 0.33, `Incelme: %${calc.thinningPercent.toFixed(2)} (t_ext: ${calc.t_extrados.toFixed(2)}mm >= ${dxfTminStr}) [${thinningVerdict}] | Ovallik: %${calc.estimatedOvality.toFixed(2)} (Limit: <=%${dxfOvLim}) [${ovalityVerdict}] | Gerilme: %${calc.combinedStressRatioPercent.toFixed(1)} SMYS [${stressVerdict}]`);
 
-    // Row 6: Genel Onay Durumu & Imza
+    // Row 6: Ekipman, Kalip & Coklu Boru Plani
+    const dxfEquip = recommendBendingEquipment(state, calc);
+    const dxfRadAdv = recommendBendRadius(state, calc);
+    const dxfDieShort = dxfEquip.coatingType === 'bare' ? 'Celik Kalip' : `Uretan (${dxfEquip.coatingType.toUpperCase()})`;
+    const dxfMultiNote = dxfRadAdv.multiJointPlan
+      ? ` | Coklu Boru: ${dxfRadAdv.multiJointPlan.jointCount} x ${dxfRadAdv.multiJointPlan.anglePerJointDeg.toFixed(2)} deg @ ${dxfRadAdv.multiJointPlan.radiusMultiplier}D`
+      : '';
+    textEntity('TITLE_BLOCK', padX, textY(6), rowH * 0.32, `Makine: ${dxfEquip.recommended.modelName} (%${dxfEquip.recommended.fieldUtilPct}) | Kalip: ${dxfDieShort} | Mandrel: ${dxfEquip.tooling.mandrelLevel} | Sideboom: ${dxfEquip.tooling.sideboomClass}${dxfMultiNote}`);
+
+    // Row 7: Genel Onay Durumu & Imza
     const isApproved = Boolean(calc.overallPass ?? calc.isOverallCompliant);
     const overallText = isApproved
       ? 'GENEL DURUM: REFERANS STANDART VE ISVEREN SARTNAME KOSULLARINA UYGUNDUR (ONAYLANDI)'
       : 'GENEL DURUM: STANDART / SARTNAME LIMIT ASIMI MEVCUTTUR (REVIZYON GEREKLIDIR)';
     const dateStr = new Date().toLocaleDateString('tr-TR');
-    textEntity('TITLE_BLOCK', padX, textY(6), rowH * 0.34, `${overallText} | Tarih: ${dateStr} | Versiyon: ColdBend Pro v${appVersion}`);
+    textEntity('TITLE_BLOCK', padX, textY(7), rowH * 0.34, `${overallText} | Tarih: ${dateStr} | Versiyon: ColdBend Pro v${appVersion}`);
 
     add(0, 'ENDSEC');
     add(0, 'EOF');
@@ -1431,7 +1461,7 @@
     // 10. CSV Formül Koruması & AutoCAD DXF Üretimi
     const escFormula = csvCell('=SUM(A1)');
     const escSemi = csvCell('Hat;1');
-    const dxf = generateDXFContent(cRef, baseState(), '2.6.6');
+    const dxf = generateDXFContent(cRef, baseState(), '2.6.7');
     check(10, 'Çıktı', 'CSV Formül Koruması & DXF R12 Üretimi', "'=SUM(A1), \"Hat;1\", EOF", `${escFormula}, ${escSemi}, ${dxf.includes('EOF') ? 'EOF' : 'YOK'}`, escFormula === "'=SUM(A1)" && escSemi === '"Hat;1"' && dxf.includes('CENTERLINE') && dxf.includes('EOF'));
 
     const t1 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
@@ -1513,15 +1543,10 @@
   /* ==========================================================================
      Bend Radius Advisor & Recommendation Engine (R = k * D)
      ========================================================================== */
-  function recommendBendRadius(st, calc = null) {
-    const state = sanitizeCalcInputs(st);
-    const c = calc || runCalculations(state);
+  function computeMinRadiusRequirements(state, c) {
     const stdCrit = c.stdCriteria || getStandardCriteria(state.standard, state.od, state.t_nom, state.seamType, state.customCriteria);
     const millTol = c.millTol || stdCrit.millTol;
-    const D = state.od;
-    const odM = D / 1000;
     const tNom = state.t_nom;
-
     const kStd = Number(c.minMult) || 30;
     const maxThinAllowed = stdCrit.enforceMillTolThinning
       ? Math.min(tNom - c.t_min_required, millTol.minusTolMm)
@@ -1530,20 +1555,107 @@
     const kWall = wallInfeasible ? null : Math.max(0, (tNom / maxThinAllowed - 1) / 2);
 
     const maxOval = Number(c.maxAllowOvality || stdCrit.maxAllowOvality || 2.5);
-    let kOval = 0;
-    if (state.useMandrel) {
-      kOval = maxOval >= 1.15 ? 0 : (6.25 * 0.32 * c.D_to_t) / Math.max(0.1, maxOval);
-    } else {
-      kOval = (6.25 * c.D_to_t) / Math.max(0.1, maxOval);
-    }
-
-    const thetaRad = (state.targetAngle * Math.PI) / 180;
-    const kMaxRaw = (c.l_arc_m > 0 && odM > 0 && thetaRad > 0) ? (c.l_arc_m / (odM * thetaRad)) : 0;
-    const kMax = Number(kMaxRaw.toFixed(1));
+    const kOval = (state.useMandrel && maxOval >= 1.15)
+      ? 0
+      : (6.25 * (state.useMandrel ? 0.32 : 1) * c.D_to_t) / Math.max(0.1, maxOval);
 
     const limitingFactor = (!wallInfeasible && kWall > kStd && kWall >= kOval)
       ? 'wall'
       : (kOval > kStd ? 'ovality' : 'standard');
+    const kMin = wallInfeasible ? kStd : Math.max(1, Math.ceil(Math.max(kStd, kWall, kOval) - 1e-9));
+    return { stdCrit, kStd, kWall, kOval, wallInfeasible, kMin, limitingFactor };
+  }
+
+  function planMultiJointBend(st, calc = null, minMultOverride = null) {
+    const state = sanitizeCalcInputs(st);
+    const c = calc || runCalculations(state);
+    if (!c.isTangentFeasible || c.l_arc_m <= 1e-6 || state.od <= 0 || state.targetAngle <= 0) {
+      return null;
+    }
+
+    const kMin = (Number.isFinite(minMultOverride) && minMultOverride > 0)
+      ? Math.max(1, Math.ceil(minMultOverride - 1e-9))
+      : computeMinRadiusRequirements(state, c).kMin;
+
+    const evaluateForMult = (k) => {
+      const odM = state.od / 1000;
+      const rM = k * odM;
+      const thetaMaxPerJointDeg = rM > 0 ? ((c.l_arc_m / rM) * 180) / Math.PI : 0;
+      if (!Number.isFinite(thetaMaxPerJointDeg) || thetaMaxPerJointDeg <= 1e-4) return null;
+
+      let jointCount = Math.max(2, Math.ceil(state.targetAngle / Math.max(1e-4, thetaMaxPerJointDeg - 1e-4)));
+      let anglePerJointDeg = Number((state.targetAngle / jointCount).toFixed(2));
+      while (anglePerJointDeg > thetaMaxPerJointDeg - 1e-6 && jointCount < 50) {
+        jointCount += 1;
+        anglePerJointDeg = Number((state.targetAngle / jointCount).toFixed(2));
+      }
+
+      const arcPerJointM = Number((rM * (anglePerJointDeg * Math.PI / 180)).toFixed(2));
+      const remainingRearTangentM = Number(Math.max(0, state.length - state.tangent1 - arcPerJointM).toFixed(2));
+      const totalArcM = Number((arcPerJointM * jointCount).toFixed(2));
+      const totalPipeLengthM = Number((state.length * jointCount).toFixed(2));
+      const intermediateWelds = jointCount - 1;
+      const weldToBendClearanceM = Number((state.tangent1 + state.tangent2).toFixed(2));
+      const minWeldToBendM = Number((2 * c.minClampingLenM).toFixed(2));
+      const isWeldClearanceSafe = c.isClampingSafe && remainingRearTangentM >= state.tangent2 - 0.02;
+
+      return {
+        radiusMultiplier: k,
+        bendRadiusM: Number(rM.toFixed(2)),
+        thetaMaxPerJointDeg: Number(thetaMaxPerJointDeg.toFixed(2)),
+        jointCount,
+        anglePerJointDeg,
+        arcPerJointM,
+        remainingRearTangentM,
+        totalArcM,
+        totalPipeLengthM,
+        intermediateWelds,
+        weldToBendClearanceM,
+        minWeldToBendM,
+        isWeldClearanceSafe,
+        totalTargetAngleDeg: Number(state.targetAngle.toFixed(2))
+      };
+    };
+
+    const planAtMin = evaluateForMult(kMin);
+    if (!planAtMin) return null;
+
+    const sel = Number(state.radiusMultiplier) || kMin;
+    if (sel >= kMin && Math.abs(sel - kMin) > 1e-6) {
+      const planAtSel = evaluateForMult(sel);
+      if (planAtSel && planAtMin.jointCount < planAtSel.jointCount) {
+        return {
+          ...planAtMin,
+          savedJointsVsSelected: planAtSel.jointCount - planAtMin.jointCount,
+          selectedRadiusJointCount: planAtSel.jointCount
+        };
+      }
+      if (planAtSel) {
+        return {
+          ...planAtSel,
+          savedJointsVsSelected: 0,
+          selectedRadiusJointCount: planAtSel.jointCount
+        };
+      }
+    }
+
+    return {
+      ...planAtMin,
+      savedJointsVsSelected: 0,
+      selectedRadiusJointCount: planAtMin.jointCount
+    };
+  }
+
+  function recommendBendRadius(st, calc = null) {
+    const state = sanitizeCalcInputs(st);
+    const c = calc || runCalculations(state);
+    const { stdCrit, kStd, kWall, kOval, wallInfeasible, kMin, limitingFactor } = computeMinRadiusRequirements(state, c);
+    const odM = state.od / 1000;
+    const tNom = state.t_nom;
+
+    const thetaRad = (state.targetAngle * Math.PI) / 180;
+    const kMaxRaw = (c.l_arc_m > 0 && odM > 0 && thetaRad > 0) ? (c.l_arc_m / (odM * thetaRad)) : 0;
+    const kMax = Number(kMaxRaw.toFixed(1));
 
     if (wallInfeasible) {
       return {
@@ -1556,16 +1668,19 @@
         kOval: Number(kOval.toFixed(1)),
         recommendedMult: null,
         limitingFactor: 'wall',
+        multiJointPlan: null,
         message: `Nominal et kalınlığı (${tNom.toFixed(2)} mm) gerekli tasarım/tolerans sınırının (${c.t_min_required.toFixed(2)} mm) altında; yarıçap büyütmek yeterli değil (daha kalın boru veya yüksek çelik sınıfı gerekir).`
       };
     }
-
-    const kMin = Math.max(1, Math.ceil(Math.max(kStd, kWall, kOval) - 1e-9));
 
     if (!c.isTangentFeasible || kMax < kMin) {
       const reason = !c.isTangentFeasible
         ? 'Ön + arka teğet boyu toplam boru boyuna eşit veya büyük.'
         : `Minimum ${kMin}D yarıçapı için gereken yay, mevcut ${c.l_arc_m.toFixed(2)} m serbest boya sığmıyor (maks. kapasite: ${kMax.toFixed(1)}D).`;
+      const multiJointPlan = c.isTangentFeasible ? planMultiJointBend(state, c, kMin) : null;
+      const splitNote = multiJointPlan
+        ? `En az ${multiJointPlan.jointCount} boruya bölün (${multiJointPlan.jointCount} × ${multiJointPlan.anglePerJointDeg.toFixed(2)}° @ ${multiJointPlan.radiusMultiplier}D${multiJointPlan.savedJointsVsSelected > 0 ? `, seçili ${state.radiusMultiplier}D yerine ${multiJointPlan.savedJointsVsSelected} boru tasarrufu` : ''}) veya teğetleri kısaltın.`
+        : 'Ön/arka teğet boylarını kısaltın.';
       return {
         status: 'infeasible_arc',
         badge: 'TEK BORUYA SIĞMAZ',
@@ -1576,7 +1691,8 @@
         kOval: Number(kOval.toFixed(1)),
         recommendedMult: null,
         limitingFactor: 'arc',
-        message: `${reason} Hedef açıyı iki boruya bölün veya teğetleri kısaltın.`
+        multiJointPlan,
+        message: `${reason} ${splitNote}`
       };
     }
 
@@ -1606,6 +1722,7 @@
         kOval: Number(kOval.toFixed(1)),
         recommendedMult,
         limitingFactor,
+        multiJointPlan: null,
         message: rangeNote
       };
     }
@@ -1624,6 +1741,7 @@
       kOval: Number(kOval.toFixed(1)),
       recommendedMult,
       limitingFactor,
+      multiJointPlan: null,
       message: `${problemHint} Güvenli bölge için ${recommendedMult}D önerilir.`
     };
   }
@@ -1979,9 +2097,11 @@
     runCalculations,
     calculateAsBuiltEvaluation,
     parseColdBendJSON,
+    sanitizeDxfText,
     generateDXFContent,
     runSelfTestSuite,
     buildBinarySTLFromTriangles,
+    planMultiJointBend,
     recommendBendRadius,
     calcSlopeDeflection,
     calcCompoundBend

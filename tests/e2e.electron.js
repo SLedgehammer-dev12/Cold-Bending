@@ -112,10 +112,10 @@ app.whenReady().then(async () => {
       verdictText: document.getElementById('masterVerdictTitle')?.textContent || '',
       visibility: document.documentElement.style.visibility
     })`);
-    assert.ok(res.versionBadge.includes('v2.6.6'), `Beklenen v2.6.6, gelen: ${res.versionBadge}`);
+    assert.ok(res.versionBadge.includes('v2.6.7'), `Beklenen v2.6.7, gelen: ${res.versionBadge}`);
     assert.strictEqual(res.hasEngine, true);
     assert.strictEqual(res.hasDB, true);
-    assert.strictEqual(res.desktopVersion, '2.6.6');
+    assert.strictEqual(res.desktopVersion, '2.6.7');
     assert.strictEqual(res.hasTriggerPrint, true);
     assert.ok(res.verdictText.includes('KABUL'), `Beklenen KABUL, gelen: ${res.verdictText}`);
     assert.notStrictEqual(res.visibility, 'hidden');
@@ -557,7 +557,115 @@ app.whenReady().then(async () => {
     assert.strictEqual(res.exitedClean, true);
   });
 
-  await runStep('14. Tüm E2E akışı boyunca sıfır JS/konsol çalışma zamanı hatası oluştu', async () => {
+  await runStep('14. Çoklu Boru Büküm Bölücü tek boruya sığmayan açıyı planlar ve tek tıkla tek boru payını uygular', async () => {
+    const res = await evalPage(`(() => {
+      const inp = document.getElementById('inpTargetAngle');
+      const prevAngle = state.targetAngle;
+      inp.value = '24';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const summaryEl = document.getElementById('multiJointPlanSummary');
+      const btnSplit = document.getElementById('btnApplyMultiJointSplit');
+      const visibleBefore = summaryEl.style.display !== 'none' && btnSplit.style.display !== 'none';
+      const summaryText = summaryEl.textContent || '';
+
+      btnSplit.click();
+      const appliedAngle = state.targetAngle;
+      const calcAfter = runCalculations();
+      const hiddenAfter = btnSplit.style.display === 'none';
+
+      // Sonraki adımlar için varsayılan preset açısına geri dön
+      inp.value = String(prevAngle);
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+
+      return { visibleBefore, summaryText, appliedAngle, withinCap: calcAfter.isAngleWithinPipeCapacity, hiddenAfter };
+    })()`);
+    assert.strictEqual(res.visibleBefore, true);
+    assert.ok(res.summaryText.includes('Boru ×') && res.summaryText.includes('Ara Kaynak:'));
+    assert.ok(res.appliedAngle > 0 && res.appliedAngle <= 13);
+    assert.strictEqual(res.withinCap, true);
+    assert.strictEqual(res.hiddenAfter, true);
+  });
+
+  await runStep('15. 2D ve 3D paso istasyonu hover tooltip ve tıklama (Raycaster) seçimi çalışır', async () => {
+    const res = await evalPage(`(() => {
+      document.getElementById('tab2D').click();
+      selectPull(null);
+
+      const st3 = document.querySelector('.pull-station-2d');
+      const rect2d = st3.getBoundingClientRect();
+      st3.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: rect2d.left + 4, clientY: rect2d.top + 4 }));
+      const tip = document.getElementById('stationTooltip');
+      const tipVisible2d = tip.style.display === 'block';
+      const tipText2d = tip.textContent || '';
+
+      st3.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const stepAfter2dClick = selectedPullIndex;
+      const badgeAfter2d = document.getElementById('badgeActivePull')?.textContent || '';
+
+      // 3D'ye geç ve gerçek Raycaster koordinatı ile başka bir paso seç
+      document.getElementById('tab3D').click();
+      set3DCameraPreset('side');
+      camera3D.updateMatrixWorld();
+      const targetMarker = pullMarkers3D[Math.min(4, pullMarkers3D.length - 1)];
+      const targetStep = targetMarker.userData.pullStep;
+      const projected = targetMarker.position.clone().project(camera3D);
+      const rect3d = renderer3D.domElement.getBoundingClientRect();
+      const cx = rect3d.left + ((projected.x + 1) / 2) * rect3d.width;
+      const cy = rect3d.top + ((-projected.y + 1) / 2) * rect3d.height;
+
+      renderer3D.domElement.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, buttons: 0 }));
+      const tipVisible3d = tip.style.display === 'block';
+      const pickedStep = pickPullStep3DAtClientPos(cx, cy);
+
+      renderer3D.domElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy, button: 0 }));
+      renderer3D.domElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx, clientY: cy, button: 0 }));
+      const stepAfter3dClick = selectedPullIndex;
+
+      // Sürükleme (>= 6px) seçimi bozmamalı
+      renderer3D.domElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy, button: 0 }));
+      renderer3D.domElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx + 20, clientY: cy + 20, button: 0 }));
+      const stepAfterDrag = selectedPullIndex;
+
+      selectPull(null);
+      document.getElementById('tab2D').click();
+      return { tipVisible2d, tipText2d, stepAfter2dClick, badgeAfter2d, tipVisible3d, targetStep, pickedStep, stepAfter3dClick, stepAfterDrag };
+    })()`);
+    assert.strictEqual(res.tipVisible2d, true);
+    assert.ok(res.tipText2d.includes('Paso #1'));
+    assert.strictEqual(res.stepAfter2dClick, 1);
+    assert.ok(res.badgeAfter2d.includes('Paso #1/'));
+    assert.strictEqual(res.tipVisible3d, true);
+    assert.strictEqual(res.pickedStep, res.targetStep);
+    assert.strictEqual(res.stepAfter3dClick, res.targetStep);
+    assert.strictEqual(res.stepAfterDrag, res.targetStep);
+  });
+
+  await runStep('16. İnternetsiz (air-gapped) açılış, PWA dosyaları ve koyu/açık CSS vurgu tokenları doğrulanır', async () => {
+    const manifestRaw = fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8');
+    const manifest = JSON.parse(manifestRaw);
+    assert.strictEqual(manifest.short_name, 'ColdBend Pro');
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'sw.js')));
+
+    const res = await evalPage(`(() => {
+      const blockingFonts = document.querySelectorAll('link[href*="fonts.googleapis.com"]').length;
+      const prevTheme = state.theme;
+      applyTheme('dark');
+      const darkAccent = getComputedStyle(document.body).getPropertyValue('--accent').trim();
+      const darkBlue = getComputedStyle(document.body).getPropertyValue('--accent-blue').trim();
+      applyTheme('light');
+      const lightAccent = getComputedStyle(document.body).getPropertyValue('--accent').trim();
+      const lightBlue = getComputedStyle(document.body).getPropertyValue('--accent-blue').trim();
+      applyTheme(prevTheme);
+      return { blockingFonts, darkAccent, darkBlue, lightAccent, lightBlue };
+    })()`);
+    assert.strictEqual(res.blockingFonts, 0);
+    assert.ok(res.darkAccent.length > 0 && res.darkBlue.length > 0);
+    assert.ok(res.lightAccent.length > 0 && res.lightBlue.length > 0);
+    assert.notStrictEqual(res.darkAccent, res.lightAccent);
+  });
+
+  await runStep('17. Tüm E2E akışı boyunca sıfır JS/konsol çalışma zamanı hatası oluştu', async () => {
     const pageErrors = await evalPage('window.__e2ePageErrors');
     assert.deepStrictEqual(pageErrors, []);
     assert.deepStrictEqual(appConsoleErrors, []);

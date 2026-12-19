@@ -20,6 +20,8 @@
   --primary: #0284c7;
   --primary-hover: #0369a1;
   --primary-light: rgba(56, 189, 248, 0.15);
+  --accent: #38bdf8;
+  --accent-blue: #38bdf8;
   
   --success: #10b981;
   --success-bg: rgba(16, 185, 129, 0.12);
@@ -1943,6 +1945,8 @@ body.light-theme {
   --primary: #0284c7;
   --primary-hover: #0369a1;
   --primary-light: rgba(2, 132, 199, 0.12);
+  --accent: #0284c7;
+  --accent-blue: #0284c7;
 
   --success: #15803d;
   --success-bg: #dcfce7;
@@ -3110,6 +3114,45 @@ body.light-theme .popover-limit {
   margin-top: 2px;
 }
 
+.multi-joint-plan {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--text-main);
+}
+
+.station-tooltip {
+  position: fixed;
+  z-index: 9500;
+  pointer-events: none;
+  background: var(--bg-card);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--text-main);
+  max-width: 280px;
+}
+
+.station-tooltip-title {
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.station-tooltip-meta {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
 .equip-compare-row {
   margin-top: 10px;
   display: flex;
@@ -3206,7 +3249,8 @@ body.light-theme .popover-limit {
   .sidebar-panel,
   .content-panel,
   .modal-backdrop,
-  .app-toast {
+  .app-toast,
+  .station-tooltip {
     display: none !important;
   }
 

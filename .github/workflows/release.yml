@@ -44,7 +44,7 @@ jobs:
           REF="${{ github.ref_name }}"
           [ -z "$REF" ] || [ "$REF" = "main" ] && REF="v$(node -p "require('./package.json').version")"
           echo "Paket versiyonu: $REF"
-          zip -r "ColdBend-Pro-Web-${REF}.zip" index.html auth-gate.js engine.js db.js viewer3d.js app.js style.css lib/ RELEASE_NOTES_${REF}.md
+          zip -r "ColdBend-Pro-Web-${REF}.zip" index.html auth-gate.js engine.js db.js viewer3d.js app.js style.css manifest.json sw.js lib/ RELEASE_NOTES_${REF}.md
           ls -la *.zip
 
       - name: Artifact yükle (web)

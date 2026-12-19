@@ -6,7 +6,7 @@
    3D WebGL Pipe Visualization (Mathematically Continuous C1 Curve)
    ========================================================================== */
 
-let scene3D, camera3D, renderer3D, controls3D, gridHelper3D, lightRig3D;
+let scene3D, camera3D, renderer3D, controls3D, gridHelper3D, lightRig3D, raycaster3D;
 let pipeCenter3D = null; // pipe midpoint, applied to orbit target on tab switch only
 // Single home framing for the 3D view (opening view; resets re-fit distance)
 const CAM_HOME_POS = [0, 7, 18];
@@ -17,6 +17,7 @@ let mandrelMesh3D = null;
 let seamLine3D = null;
 let girthWeldMesh3D = null;
 let pullMarkers3D = [];
+let pullHitTargets3D = [];
 let bendCurve3D = null; // { curve, len } of the last built 3D pipe
 let machineGroup3D = null;
 let treeBendGroup3D = null;
@@ -230,6 +231,46 @@ function init3DScene() {
   container.appendChild(renderer3D.domElement);
   // The wrapper already carries role="img" + label; hide the raw canvas
   renderer3D.domElement.setAttribute('aria-hidden', 'true');
+
+  // Canvas Pointer Picking for 3D Pull-Station Rings (Raycaster + Orbit Drag Guard)
+  raycaster3D = typeof THREE.Raycaster !== 'undefined' ? new THREE.Raycaster() : null;
+  let ptrDown3D = null;
+  renderer3D.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) {
+      ptrDown3D = { x: e.clientX, y: e.clientY };
+    }
+    if (typeof hideStationTooltip === 'function') hideStationTooltip();
+  });
+  renderer3D.domElement.addEventListener('pointermove', (e) => {
+    if (e.buttons !== 0) {
+      if (typeof hideStationTooltip === 'function') hideStationTooltip();
+      renderer3D.domElement.style.cursor = '';
+      return;
+    }
+    const step = pickPullStep3DAtClientPos(e.clientX, e.clientY);
+    if (step !== null) {
+      renderer3D.domElement.style.cursor = 'pointer';
+      if (typeof showStationTooltip === 'function') showStationTooltip(e.clientX, e.clientY, step);
+    } else {
+      renderer3D.domElement.style.cursor = '';
+      if (typeof hideStationTooltip === 'function') hideStationTooltip();
+    }
+  });
+  renderer3D.domElement.addEventListener('pointerleave', () => {
+    renderer3D.domElement.style.cursor = '';
+    if (typeof hideStationTooltip === 'function') hideStationTooltip();
+  });
+  renderer3D.domElement.addEventListener('pointerup', (e) => {
+    if (e.button !== 0 || !ptrDown3D) return;
+    const dist = Math.hypot(e.clientX - ptrDown3D.x, e.clientY - ptrDown3D.y);
+    ptrDown3D = null;
+    if (dist >= 6) return;
+    const step = pickPullStep3DAtClientPos(e.clientX, e.clientY);
+    if (step !== null && typeof selectPull === 'function') {
+      if (typeof hideStationTooltip === 'function') hideStationTooltip();
+      selectPull(selectedPullIndex === step ? null : step);
+    }
+  });
 
   // WebGL Context Loss / Restore Recovery
   renderer3D.domElement.addEventListener('webglcontextlost', (e) => {
@@ -512,6 +553,26 @@ function toggle3DAutoRotate() {
   }
 }
 
+function pickPullStep3DAtClientPos(clientX, clientY) {
+  if (!is3DInitialized || !renderer3D || !camera3D || !raycaster3D || !dom.view3D || !dom.view3D.classList.contains('active') || bendAnim.active) {
+    return null;
+  }
+  const targets = pullHitTargets3D.length > 0 ? pullHitTargets3D : pullMarkers3D;
+  if (!targets || targets.length === 0) return null;
+  const rect = renderer3D.domElement.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  camera3D.updateMatrixWorld();
+  targets.forEach((t) => t.updateMatrixWorld());
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster3D.setFromCamera(ndc, camera3D);
+  const hits = raycaster3D.intersectObjects(targets, false);
+  const step = hits.length > 0 && hits[0].object && hits[0].object.userData ? hits[0].object.userData.pullStep : null;
+  return Number.isInteger(step) ? step : null;
+}
+
 function update3DPipe(calc, angleOverrideDeg = null) {
   if (!is3DInitialized) {
     if (dom.view3D.classList.contains('active')) {
@@ -536,6 +597,8 @@ function update3DPipe(calc, angleOverrideDeg = null) {
   pipeCaps3D = [];
   (pullMarkers3D || []).forEach(disposeObject3D);
   pullMarkers3D = [];
+  (pullHitTargets3D || []).forEach(disposeObject3D);
+  pullHitTargets3D = [];
   pipeMesh3D = pipeInnerMesh3D = mandrelMesh3D = seamLine3D = girthWeldMesh3D = null;
   
   // Geometry parameters
@@ -1268,6 +1331,10 @@ function update3DPipe(calc, angleOverrideDeg = null) {
   if (calc.numPulls > 0 && pipeRadius > 0) {
     const curveLen = Math.max(1e-9, pipeCurve.getLength());
     const ringGeom = new THREE.TorusGeometry(pipeRadius * 1.03, Math.max(0.012, pipeRadius * 0.03), 8, animLowDetail ? 12 : 24);
+    const hitSlabLen = Math.max(0.08, Math.min(calc.pullStepPitch * 0.55, Math.max(0.16, pipeRadius * 0.34)));
+    const hitRingGeom = new THREE.CylinderGeometry(pipeRadius * 1.18, pipeRadius * 1.18, hitSlabLen, 16);
+    hitRingGeom.rotateX(Math.PI / 2);
+    const hitRingMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
     const ringMatActive = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     const zAxis = new THREE.Vector3(0, 0, 1);
@@ -1276,12 +1343,26 @@ function update3DPipe(calc, angleOverrideDeg = null) {
       const isSelected = !bendAnim.active && selectedPullIndex === i;
       const isActivePull = (bendAnim.active && i === bendAnim.step) || isSelected;
       const u = Math.min(1, (calc.pullStartM + calc.pullStepPitch * i) / curveLen);
+      const pt = pipeCurve.getPointAt(u);
+      const quat = new THREE.Quaternion().setFromUnitVectors(zAxis, pipeCurve.getTangentAt(u).normalize());
       const ring = new THREE.Mesh(ringGeom, isActivePull ? ringMatActive : ringMat);
       if (isActivePull) ring.scale.setScalar(1.6);
-      ring.position.copy(pipeCurve.getPointAt(u));
-      ring.quaternion.setFromUnitVectors(zAxis, pipeCurve.getTangentAt(u).normalize());
+      ring.position.copy(pt);
+      ring.quaternion.copy(quat);
+      ring.userData.pullStep = i;
       scene3D.add(ring);
+      ring.updateMatrixWorld();
       pullMarkers3D.push(ring);
+
+      if (!animLowDetail && !bendAnim.active) {
+        const hitRing = new THREE.Mesh(hitRingGeom, hitRingMat);
+        hitRing.position.copy(pt);
+        hitRing.quaternion.copy(quat);
+        hitRing.userData.pullStep = i;
+        scene3D.add(hitRing);
+        hitRing.updateMatrixWorld();
+        pullHitTargets3D.push(hitRing);
+      }
     }
     if (selectedPullIndex && !bendAnim.active && machineGroup3D) {
       placeBendingMachineAt(calc.pullStartM + calc.pullStepPitch * selectedPullIndex);

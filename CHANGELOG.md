@@ -2,6 +2,23 @@
 
 Tüm önemli değişiklikler bu dosyada izlenir. Sürüm biçimi `MAJOR.MINOR.PATCH`.
 
+## [2.6.7] — 2026-12-19
+
+Çoklu Boru Büküm Bölücü, 2D/3D Paso İstasyonu Seçimi & Hover Tooltip, İnternetsiz Saha Açılışı/PWA, AutoCAD DXF R12 Tutarlılığı ve Electron Pano/Güvenlik Sürümü.
+
+### Eklenen
+- **Çoklu Boru Büküm Bölücü (`planMultiJointBend`, `#multiJointPlanSummary`, `#btnApplyMultiJointSplit`):** Tek boru serbest yay kapasitesini aşan açılarda (`infeasible_arc`) dinamik olarak gereken minimum boru sayısını (`N`), boru başı açıyı, ara kaynak sayısını, kaynak–büküm arası düzlüğü ve yarıçap sıkılaştırma tasarrufunu hesaplar; tek tıkla tek boru payını uygular ve A4 baskı föyü + CSV/JSON/DXF raporlarına yansıtır.
+- **2D & 3D Paso İstasyonu Etkileşimi (`THREE.Raycaster`, `#stationTooltip`):** 2D paso noktalarına `r=11` görünmez tıklama halkaları (`.pull-hit-2d`), 3D boru kesitine sürükleme korumalı (`< 6px`) `CylinderGeometry` raycast seçicisi ve her iki görünümde (+ 3D tam ekranda) ortak yüzen istasyon hover tooltip'i eklendi.
+- **PWA & Çevrimdışı Saha Önbelleği (`manifest.json`, `sw.js`):** Web sürümü için kurulabilir PWA manifesti ve API çağrılarını dışarıda bırakan network-first uygulama kabuğu Service Worker'ı eklendi (`ColdBend-Pro-Web-v2.6.7.zip` paketine dahil).
+- **Masaüstü `Düzen` ve Sağ-Tık Pano Menüleri + `will-navigate` Kilidi (`electron/main.js`):** macOS/Windows uygulamasında `Cmd/Ctrl+C/V/X/A/Z` rolleri, düzenlenebilir alanlarda Türkçe sağ-tık menüsü (3D sağ-tık OrbitControls'ü engellemez) ve yerel `index.html` dışına pencere içi gezinmeyi engelleyen `will-navigate` koruması eklendi.
+
+### Değiştirilen / Düzeltilen
+- **İnternetsiz (Air-Gapped) Şantiye Açılışı & CSS Vurgu Tokenları (`index.html`, `app.js`, `style.css`):** Render-engelleyici Google Fonts `<link>` kaldırılıp yalnızca `http:`/`https:` ve çevrimiçi ortamda asenkron yüklemeye alındı; koyu/açık tema değişkenlerinde eksik olan `--accent` ve `--accent-blue` tanımları tamamlandı.
+- **AutoCAD DXF R12 (`AC1009`) Metin Güvenliği & İmalat Anteti (`sanitizeDxfText`, `generateDXFContent`):** Kontrol karakterleri ve Türkçe UTF-8/özel semboller R12 güvenli ASCII / AutoCAD kodlarına (`%%d`, `%%p`, `%%c`) dönüştürüldü; ortalı bükümde `Lt1` ölçü çizgisiyle antet satırı (`calc.pullStartM`) ve `Lt2` mm değeri birebir hizalandı; antet tablosuna ekipman/çoklu boru satırı eklendi.
+
+### Korunan (regresyon yok)
+- Çekirdek ASME formülleri (`5/5` kilit), `350/350` DOM ID bağlantısı, Binary STL manifold geometrisi, TR arayüz, dark/light tema ve A4 baskı düzeni (**33/33** birim + **17/17** Electron E2E).
+
 ## [2.6.6] — 2026-12-19
 
 Saha Büküm Makinesi & Takım Danışmanı, 2D/3D Görsel & Easter Egg İyileştirmeleri, CSP Sertleştirme ve Otomatik GitHub CI Sürümü.
