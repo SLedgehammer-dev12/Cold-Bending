@@ -112,10 +112,10 @@ app.whenReady().then(async () => {
       verdictText: document.getElementById('masterVerdictTitle')?.textContent || '',
       visibility: document.documentElement.style.visibility
     })`);
-    assert.ok(res.versionBadge.includes('v2.6.4'), `Beklenen v2.6.4, gelen: ${res.versionBadge}`);
+    assert.ok(res.versionBadge.includes('v2.6.5'), `Beklenen v2.6.5, gelen: ${res.versionBadge}`);
     assert.strictEqual(res.hasEngine, true);
     assert.strictEqual(res.hasDB, true);
-    assert.strictEqual(res.desktopVersion, '2.6.4');
+    assert.strictEqual(res.desktopVersion, '2.6.5');
     assert.strictEqual(res.hasTriggerPrint, true);
     assert.ok(res.verdictText.includes('KABUL'), `Beklenen KABUL, gelen: ${res.verdictText}`);
     assert.notStrictEqual(res.visibility, 'hidden');

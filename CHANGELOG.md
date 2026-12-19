@@ -2,6 +2,27 @@
 
 Tüm önemli değişiklikler bu dosyada izlenir. Sürüm biçimi `MAJOR.MINOR.PATCH`.
 
+## [2.6.5] — 2026-12-19
+
+3D Modülerleştirme, STL/Motor/DB Sağlamlığı, A4 Baskı & Erişilebilirlik + Gerçek Electron E2E Sürümü.
+
+### Eklenen
+- **Ayrık 3D Görüntüleme Modülü (`viewer3d.js`) & A4 Baskı Kartına 3D Görsel Gömme (`#btn3dPrintAttach`):** WebGL sahne, adım adım animasyon ve PNG/STL dışa aktarma motoru `app.js`'den ayrılarak `viewer3d.js`'e taşındı; istenirse güncel 3D perspektif görüntüsü A4 QC föyüne (**4B. 3D Boru Büküm Görünümü**) eklenebilir.
+- **Gerçek Tarayıcı / Electron E2E Test Paketi (`tests/e2e.electron.js`, `npm run test:e2e`):** İzole geçici profil ile gerçek Chromium DOM, IndexedDB, Three.js WebGL, preload IPC ve A4 `printToPDF` üzerinde 12 uçtan uca senaryoyu doğrular (`tests/engine.test.js` içinde 29 birim testiyle birlikte).
+- **Eğim & Bileşik Büküm Saf Motoru (`calcSlopeDeflection`, `calcCompoundBend`):** `engine.js` içine taşındı; kot modunda kesin artan KP sırası (`KP1 < KP2 < KP3`) zorunlu kılındı, açılar `90°` üst sınırına kırpıldı ve düşey↔yatay dönüşümlerde güvensiz kaynak dikişi saat pozisyonu için toast uyarısı eklendi.
+- **Çoklu Proje Filtresi, KPI Bandı & Mükerrer Boru Uyarısı (`#selBendLogProject`, `#bendLogKpiBar`):** Proje defterinde proje bazlı süzme, canlı KABUL/RET/As-Built % KPI özeti ve aynı proje altında mükerrer `pipeNo` kaydı kontrolü eklendi.
+- **Erişilebilirlik & Toast Bildirimleri (`#appToast`, `aria-live`, odak yönetimi):** Tüm `alert()` çağrıları uygulama içi toast bildirimleriyle değiştirildi; 67 düğmede `type="button"`, 6 canlı bölgede `aria-live="polite"` ve tüm modallarda `tabindex="-1"` + odak geri yükleme sağlandı.
+
+### Değiştirilen / Düzeltilen
+- **3D Binary STL Cidar/Kapak Normalleri:** İç cidar (`pipeInnerMesh3D`) ve ön kapak (`capStart`) üçgen sargıları STL standartına uygun dışa dönük normale çevrildi; animasyon aktifken STL ihracatında tam çözünürlüklü statik geometri yeniden oluşturulur.
+- **`engine.js` Sınır & Sıfır/Negatif Giriş Korumaları:** `sanitizeCalcInputs()` ile geçersiz (`od <= 0`, `t_nom <= 0`, `R <= 0.5D`, `NaN`) değerlerde `NaN`/`Infinity` üretimi engellendi; `recommendBendRadius()` yetersiz cidar durumunda JSON-uyumlu `kWall: null` döndürür.
+- **IndexedDB Atomik Transaction (`db.js`):** `saveBendRecord()` ve `importRecordsBulk()` tek `readwrite` transaction içinde atomik çalışacak şekilde birleştirildi.
+- **Yetkilendirme & Paketleme Dayanıklılığı (`auth-gate.js`):** 8 sn `AbortController` zamanaşımı ve `403` vs ağ/5xx hata ayrımı ("Tekrar Dene" düğmesi) eklendi; `auth-gate.js` ve `viewer3d.js` hem Electron hem Web `.zip` paket listelerine alındı.
+- **Baskı & SVG/PNG Export Düzeltmeleri:** `@media print` açık modalları (`.modal-backdrop`) ve `.app-toast`'ı gizler; `export2DToSVG()` zoomlu ekranda bile tam `viewBox` (`0 0 1000 550`) + tema arka planıyla iner; `export3DSnapshot()` uzun proje adlarına `maxWidth` taşma koruması uygular; CSV/JSON raporlarına `theta_max_deg`, `isPullPitchTight` ve `recommendBendRadius` özeti eklendi.
+
+### Korunan (regresyon yok)
+- Çekirdek ASME formülleri (`t_nom*(D/(2*R_mm+D))`, `t_nom*(D/(2*R_mm-D))`, geri-yaylanma, mandrel ovalite `*0.32`, fiber gerilme `E_MOD*epsMax`), `337/337` DOM ID, TR arayüz, dark/light tema ve A4 baskı düzeni.
+
 ## [2.6.4] — 2026-12-02
 
 Mühendislik Doğruluk, Otomatik Test, Yerel Veritabanı, 3D Sağlamlık/CAD ve Yarıçap Öneri Sürümü.
