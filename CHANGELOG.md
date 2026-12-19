@@ -2,6 +2,24 @@
 
 Tüm önemli değişiklikler bu dosyada izlenir. Sürüm biçimi `MAJOR.MINOR.PATCH`.
 
+## [2.6.6] — 2026-12-19
+
+Saha Büküm Makinesi & Takım Danışmanı, 2D/3D Görsel & Easter Egg İyileştirmeleri, CSP Sertleştirme ve Otomatik GitHub CI Sürümü.
+
+### Eklenen
+- **Seviye B Büküm Makinesi, Takım & Sideboom Danışmanı (`recommendBendingEquipment`, `#equipmentAdvisorBox`):** 6 genel endüstri makine sınıfı üzerinden nominal ve saha tasarım yükü (`+12%` akma, `+10/+12.5%` et kalınlığı, `+5%` sürtünme) ile tahmini hidrolik çalışma basıncı (`~bar`), ağır ette otomatik üst sınıfa terfi + redüksiyon kalıp önerisi, **Şantiyedeki Mevcut Makineyi Kıyasla (`#selSiteMachine`)**, kaplama tipine (`3LPE/FBE/Çıplak`) göre kalıp astarı, $D/t$ oranına göre mandrel + reach rod boyu ve sideboom sınıfı önerisi eklendi (A4 baskı kartına ve CSV/JSON raporlarına entegre).
+- **Otomatik GitHub CI (`.github/workflows/ci.yml`):** `main` push ve PR'larında `npm run check && npm test` (Ubuntu) ve `npm run test:e2e` (macOS) koşuları eklendi.
+- **Sıkı CSP `script-src` (`lib/three-fallback.js`):** Three.js CDN yedek betiği harici dosyaya taşınarak `script-src` üzerindeki `'unsafe-inline'` kaldırıldı.
+
+### Değiştirilen / Düzeltilen
+- **2D Teknik Çizim İyileştirmeleri:** Dolgulu boru gövdesi, büküm yayı gerilme bantları, ön/arka kalıp sıkma bölgesi göstergeleri, `PC`/`PT` istasyon tikleri, 30° kaynak ağzı pahları, okunur arka planlı pill etiketler ve ekran/SVG sağ üst kompakt teknik özet anteti eklendi (`btnToggleLabels` 3D etiketlerle de senkron çalışır).
+- **3D WebGL & Hidrolik Makine İyileştirmeleri:** Kaplama tipine duyarlı boru yüzeyi, uçlarda 30° parlak çelik bevel halkaları (`excludeFromSTL: true`), `PC`/`PT` 3D halkaları, açık/koyu tema uyumlu 3D etiketler ve portal pres üzerinde güvenlik şeritleri, manometre, hidrolik hortumlar + canlı amber ikaz lambası eklendi.
+- **"Ağaçta Büküm" Easter Egg İyileştirmeleri:** Çimen/toprak yaması, dallar, rüzgârda salınan yaprak tacı, yük altında esneyen gövde, kamyon koruma lastiği takozu, *"ALAYLI BÜKÜM SAHASI"* ahşap tabelası, çay/termos köşesi, ekskavatör ikaz lambaları + egzoz dumanı ve dinamik 3D ekip konuşma balonları eklendi.
+- **E2E CI Tema Düzeltmesi (`tests/e2e.electron.js`):** Tema geçiş testi işletim sistemi başlangıç temasından bağımsız hale getirildi; Makine Danışmanı ve Easter Egg E2E senaryoları eklendi (**14/14** E2E).
+
+### Korunan (regresyon yok)
+- Çekirdek ASME formülleri, `347/347` DOM ID bağlantısı, Binary STL manifold bütünlüğü, TR arayüz, dark/light tema ve A4 baskı düzeni.
+
 ## [2.6.5] — 2026-12-19
 
 3D Modülerleştirme, STL/Motor/DB Sağlamlığı, A4 Baskı & Erişilebilirlik + Gerçek Electron E2E Sürümü.
